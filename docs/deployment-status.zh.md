@@ -1,6 +1,6 @@
 # 部署状态
 
-当前版本：`v26.0.9`
+当前版本：`v26.0.10`
 
 ## 已完成
 
@@ -111,5 +111,11 @@ Origin CA 证书；当前按 Full 兼容自签名 origin，公网 smoke 已通�
   现在对默认 API v2 也上报已解析的 `embed.backgroundColor`，入口与展开挑战统一使用
   消费端背景；API v4 仍强制要求背景字段。浏览器探针已验证 v2 入口与挑战状态均为
   `rgb(17, 34, 51)`。
+- 2026-11-29：`v26.0.10` 修复 CSS Color 4 宿主背景导致 `/embed` 返回
+  `HTTP 400 客户端上下文无效` 的问题。Web Component 现在通过 Canvas 将
+  `lab()`、`oklch()`、`color()` 及带透明度颜色统一合成为不透明 `rgb(...)`，
+  再写入 v2/v4 `clientContext`；真实 Edge 跨域探针已通过。Nginx 同时对
+  `widget.js`、`widget.css`、`frame.js` 强制 `no-store`，避免后续热修复被
+  Cloudflare/浏览器 TTL 拖延。
 
 <!-- Git Hub@OxygenAI Lab | OxygenAILab@ StarsailsClover -->

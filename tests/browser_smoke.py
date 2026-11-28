@@ -7,7 +7,7 @@ import struct
 import time
 import wave
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from playwright.sync_api import Browser, Page, sync_playwright
 
@@ -1187,6 +1187,54 @@ button{{min-height:44px;margin-top:12px}}
     context.close()
 
 
+def run_css_color4_embed_check(browser: Browser) -> None:
+    context = browser.new_context(viewport={"width": 900, "height": 760})
+    host = context.new_page()
+    host.route(
+        f"{HOST_BASE}/**",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="text/html",
+            body=f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>CSS Color 4 host</title>
+<style>
+html,body{{min-height:100%}}
+body{{margin:0;background-color:lab(12% 20 30);font:16px system-ui;padding:32px}}
+form{{max-width:420px;margin:auto}}
+</style></head>
+<body><form>
+<oxygen-challenge sitekey="{SITE_KEY}" action="submit"></oxygen-challenge>
+</form>
+<script src="{BASE}/widget.js" defer></script>
+</body></html>""",
+        ),
+    )
+    host.goto(f"{HOST_BASE}/", wait_until="networkidle")
+    widget = host.locator("oxygen-challenge")
+    widget.wait_for()
+    raw_background = host.evaluate(
+        "() => getComputedStyle(document.body).backgroundColor"
+    )
+    assert raw_background.startswith("lab("), raw_background
+
+    iframe_src = widget.evaluate(
+        "(el) => el.shadowRoot.querySelector('iframe').src"
+    )
+    query = parse_qs(urlparse(iframe_src).query)
+    client_context = json.loads(query["clientContext"][0])
+    color = client_context["embed"]["backgroundColor"]
+    assert color.startswith("rgb(") and color.endswith(")"), color
+
+    iframe_handle = widget.evaluate_handle(
+        "(el) => el.shadowRoot.querySelector('iframe')"
+    ).as_element()
+    assert iframe_handle
+    frame = iframe_handle.content_frame()
+    assert frame
+    frame.wait_for_selector("#oc-entry-check", state="visible")
+    context.close()
+
+
 with sync_playwright() as playwright:
     edge_path = os.environ.get(
         "PLAYWRIGHT_BROWSER_PATH",
@@ -1247,6 +1295,7 @@ with sync_playwright() as playwright:
     browser = playwright.chromium.launch(**launch_options)
     run_risk_session(browser)
     run_cross_origin_embed(browser)
+    run_css_color4_embed_check(browser)
     browser.close()
 
 print("browser smoke passed")

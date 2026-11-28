@@ -14,19 +14,82 @@ function scriptOrigin(): string {
 const SOURCE_ORIGIN = scriptOrigin();
 const verifiedTokens = new Map<string, string>();
 
+type RgbaColor = {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+};
+
+function parseCssColor(value: string): RgbaColor | null {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized || normalized === "transparent") {
+    return null;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      return null;
+    }
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = normalized;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+    return {
+      r: r ?? 0,
+      g: g ?? 0,
+      b: b ?? 0,
+      a: (alpha ?? 0) / 255,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function compositeColor(top: RgbaColor, bottom: RgbaColor): RgbaColor {
+  const alpha = top.a + bottom.a * (1 - top.a);
+  if (alpha <= 0) {
+    return { r: 255, g: 255, b: 255, a: 1 };
+  }
+  return {
+    r: Math.round(
+      (top.r * top.a + bottom.r * bottom.a * (1 - top.a)) / alpha,
+    ),
+    g: Math.round(
+      (top.g * top.a + bottom.g * bottom.a * (1 - top.a)) / alpha,
+    ),
+    b: Math.round(
+      (top.b * top.a + bottom.b * bottom.a * (1 - top.a)) / alpha,
+    ),
+    a: alpha,
+  };
+}
+
+function opaqueRgb(color: RgbaColor): string {
+  const visible =
+    color.a >= 0.999
+      ? color
+      : compositeColor(color, { r: 255, g: 255, b: 255, a: 1 });
+  return `rgb(${visible.r}, ${visible.g}, ${visible.b})`;
+}
+
 function resolvedBackgroundColor(element: HTMLElement): string {
+  let resolved: RgbaColor | null = null;
   let current: HTMLElement | null = element.parentElement;
   while (current) {
-    const color = getComputedStyle(current).backgroundColor;
-    if (color && color !== "transparent" && color !== "rgba(0, 0, 0, 0)") {
-      return color;
+    const color = parseCssColor(getComputedStyle(current).backgroundColor);
+    if (color && color.a > 0) {
+      resolved = resolved ? compositeColor(resolved, color) : color;
+      if (resolved.a >= 0.999) {
+        break;
+      }
     }
     current = current.parentElement;
   }
-  const rootColor = getComputedStyle(document.documentElement).backgroundColor;
-  return rootColor && rootColor !== "transparent" && rootColor !== "rgba(0, 0, 0, 0)"
-    ? rootColor
-    : "#ffffff";
+  return resolved ? opaqueRgb(resolved) : "#ffffff";
 }
 
 function numberAttribute(element: HTMLElement, name: string): number | undefined {
@@ -268,10 +331,14 @@ class OxygenChallengeElement extends HTMLElement {
           : "2";
     const selectedLanguage =
       this.getAttribute("user-language") ?? document.documentElement.lang;
-    const backgroundColor =
+    const rawBackgroundColor =
       this.getAttribute("background-color") ??
       this.getAttribute("embed-background-color") ??
       resolvedBackgroundColor(this);
+    const parsedBackgroundColor = parseCssColor(rawBackgroundColor);
+    const backgroundColor = parsedBackgroundColor
+      ? opaqueRgb(parsedBackgroundColor)
+      : "#ffffff";
     const borderRadius = numberAttribute(this, "embed-radius");
     const placement = this.getAttribute("embed-placement");
     const embed: EmbedContext | undefined =
