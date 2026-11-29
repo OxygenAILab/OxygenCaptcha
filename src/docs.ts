@@ -1,6 +1,6 @@
 import type { AppConfig } from "./types.js";
 
-export type DocsPage = "index" | "embed" | "integration" | "platform";
+export type DocsPage = "index" | "embed" | "integration" | "platform" | "v5";
 
 function escapeHtml(value: string): string {
   return value
@@ -44,6 +44,12 @@ const PAGE_META: Record<
     kickerZh: "OxygenAccount、应用凭据与开发 IP 免验证",
     kickerEn: "OxygenAccount, app credentials, and development IP bypass",
   },
+  v5: {
+    titleZh: "v5.1 风险协同 API",
+    titleEn: "v5.1 Risk Coordination API",
+    kickerZh: "行为评分、挑战评分、轨迹吻合度与边缘签名",
+    kickerEn: "Behavior, challenge, trajectory, and signed edge signals",
+  },
 };
 
 function navMarkup(active: DocsPage): string {
@@ -52,6 +58,7 @@ function navMarkup(active: DocsPage): string {
     ["/docs/embed", "embed", "嵌入", "Embed"],
     ["/docs/integration", "integration", "接入", "Integration"],
     ["/docs/platform", "platform", "开放平台", "Platform"],
+    ["/docs/v5", "v5", "v5.1 API", "v5.1 API"],
   ]
     .map(
       ([href, page, zh, en]) => `
@@ -347,6 +354,62 @@ X-CSRF-Token: &lt;csrf&gt;
     </section>`;
 }
 
+function pageV5(origin: string): string {
+  const base = escapeHtml(origin);
+  return `
+    <section class="doc-hero doc-hero-secondary">
+      <div class="doc-hero-copy">
+        <p class="doc-kicker">API 5.1</p>
+        <h2><span class="zh">统一风险会话与边缘签名</span><span class="en">Risk sessions with signed edge context</span></h2>
+        <p>
+          <span class="zh">v5.1 把站点内行为、挑战行为、鼠标轨迹吻合度和边缘网络指纹合并在同一个风险决策中。所有请求必须发送 <code>X-Oxygen-Challenge-API-Version: 5.1</code>。</span>
+          <span class="en">v5.1 combines site interaction, challenge behavior, pointer trajectory consistency, and edge network fingerprints in one decision. Every request must send <code>X-Oxygen-Challenge-API-Version: 5.1</code>.</span>
+        </p>
+      </div>
+      <div class="doc-hero-links">
+        <a class="button-primary" href="/v5/demo"><span class="zh">打开测试页</span><span class="en">Open test page</span></a>
+        <a class="button-secondary" href="/openapi.v5.1.json">OpenAPI 5.1</a>
+      </div>
+    </section>
+    <section class="doc-section">
+      <div class="doc-section-head">
+        <h2><span class="zh">调用顺序</span><span class="en">Call sequence</span></h2>
+        <p><span class="zh">消费者创建会话并持续发送 10 秒行为窗口；风险评估返回 allow、observe、challenge 或 blocked。challenge 至少包含三题，完成后可换取一次性 v5 token 与短时 clearance token。</span><span class="en">Create a session and stream ten-second behavior windows. Assessment returns allow, observe, challenge, or blocked. A challenge contains at least three steps and yields a one-time v5 token plus a short-lived clearance token.</span></p>
+      </div>
+      <div class="endpoint-table">
+        <div><code>GET /v5/meta</code><span><span class="zh">发现 API、策略、模型和封禁阶梯版本</span><span class="en">Discover API, policy, model, and ban-ladder versions</span></span></div>
+        <div><code>POST /v5/sessions</code><span><span class="zh">创建设备证明绑定与可选边缘上下文</span><span class="en">Create a device-proof-bound session with optional edge context</span></span></div>
+        <div><code>POST /v5/telemetry</code><span><span class="zh">提交隐私过滤后的派生行为窗口</span><span class="en">Submit a privacy-filtered derived behavior window</span></span></div>
+        <div><code>POST /v5/assess</code><span><span class="zh">计算 BNS、CACS、CTMS 与综合风险</span><span class="en">Calculate BNS, CACS, CTMS, and composite risk</span></span></div>
+        <div><code>GET /v5/challenges/:id</code><span><span class="zh">读取当前挑战与下一步</span><span class="en">Read the current challenge and next step</span></span></div>
+        <div><code>POST /v5/challenges/:id/verify</code><span><span class="zh">提交答案与挑战交互证据</span><span class="en">Submit an answer and challenge interaction evidence</span></span></div>
+        <div><code>POST /v5/clearance/check</code><span><span class="zh">在受保护服务端动作前查询 clearance 或封禁</span><span class="en">Check clearance or an active ban before a protected server action</span></span></div>
+        <div><code>POST /v5/siteverify</code><span><span class="zh">一次性消费 v5 token</span><span class="en">Consume a one-time v5 token</span></span></div>
+        <div><code>POST /v5/edge/heartbeat</code><span><span class="zh">独立边缘节点签名心跳</span><span class="en">Signed edge-node heartbeat</span></span></div>
+        <div><code>GET /v5/incidents/:id</code><span><span class="zh">读取封禁 incident 摘要</span><span class="en">Read a ban incident summary</span></span></div>
+        <div><code>POST /v5/appeals</code><span><span class="zh">提交 incident 申诉</span><span class="en">Submit an incident appeal</span></span></div>
+      </div>
+    </section>
+    <section class="doc-section">
+      <div class="doc-section-head">
+        <h2><span class="zh">边缘签名请求头</span><span class="en">Signed edge request headers</span></h2>
+        <p><span class="zh">只要请求显式携带 EdgeContext，中央服务就要求全部头字段。缺少字段、摘要不匹配、签名错误、时间戳超窗、未知 keyId 或 nonce 重放均 fail-closed。</span><span class="en">Whenever an EdgeContext is present, the central service requires every header. Missing fields, digest mismatch, invalid signature, stale time, unknown keyId, or nonce replay fail closed.</span></p>
+      </div>
+      <div class="prop-table">
+        <div><code>X-OC-Edge-Key-Id</code><span><span class="zh">公钥 registry 中的活动 key</span><span class="en">Active key in the public-key registry</span></span></div>
+        <div><code>X-OC-Edge-Timestamp</code><span><span class="zh">ISO 8601；允许前后 30 秒</span><span class="en">ISO 8601; ±30 seconds</span></span></div>
+        <div><code>X-OC-Edge-Nonce</code><span><span class="zh">至少 16 字符，一次性消费</span><span class="en">At least 16 characters, consumed once</span></span></div>
+        <div><code>X-OC-Edge-Signature</code><span><span class="zh">Ed25519 签名的 OC-EDGE-V1 canonical envelope</span><span class="en">Ed25519-signed OC-EDGE-V1 canonical envelope</span></span></div>
+        <div><code>Content-Digest</code><span><span class="zh">RFC 9530：<code>sha-256=:base64:</code></span><span class="en">RFC 9530: <code>sha-256=:base64:</code></span></span></div>
+      </div>
+    </section>
+    <section class="doc-callout">
+      <strong><span class="zh">当前状态：隔离技术验证</span><span class="en">Current status: isolated technical validation</span></strong>
+      <p><span class="zh">v5.1 尚未接入生产消费者，也未启用生产封禁。独立边缘节点接入后，先验证真实 JA4、JA4H、HTTP/2 与 Header 顺序样本，再进入灰度。</span><span class="en">v5.1 is not connected to production consumers or production bans. After the independent edge node arrives, validate real JA4, JA4H, HTTP/2, and header-order samples before canary rollout.</span></p>
+      <p class="doc-origin"><span class="zh">隔离源站</span><span class="en">Isolated origin</span>: <code>${base}</code></p>
+    </section>`;
+}
+
 export function docsPageHtml(config: AppConfig, page: DocsPage): string {
   const meta = PAGE_META[page];
   const content =
@@ -356,6 +419,8 @@ export function docsPageHtml(config: AppConfig, page: DocsPage): string {
         ? pageIntegration(config.publicOrigin)
         : page === "platform"
           ? pagePlatform(config.publicOrigin)
+          : page === "v5"
+            ? pageV5(config.publicOrigin)
           : pageIndex(config.publicOrigin);
   return `<!doctype html>
 <html lang="zh-CN" data-lang="zh">
@@ -443,6 +508,7 @@ export function docsPageHtml(config: AppConfig, page: DocsPage): string {
     <a class="brand" href="/">OxygenChallenge</a>
     <nav class="top-links">
       <a href="/docs">Docs</a>
+      <a href="/docs/v5">v5.1</a>
       <a href="/platform">Open Platform</a>
       <a href="/openapi.yaml">OpenAPI</a>
       <a href="/captcha">/captcha</a>

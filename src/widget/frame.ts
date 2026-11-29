@@ -103,6 +103,201 @@ const player = document.querySelector<HTMLAudioElement>("#oc-player");
 const status = document.querySelector<HTMLElement>("#oc-status");
 const grid = document.querySelector<HTMLElement>("#oc-grid");
 const choices = document.querySelector<HTMLElement>("#oc-choices");
+const challengeBehaviorStartedAt = performance.now();
+let firstChallengeActionAt: number | undefined;
+let challengeRevisionCount = 0;
+const challengePointerSamples: Array<{ x: number; y: number; at: number }> = [];
+const challengeClickDurations: number[] = [];
+const challengePointerDowns = new Map<number, number>();
+const challengeKeyDowns = new Map<string, number>();
+const challengeKeyDurations: number[] = [];
+const challengeFlightTimes: number[] = [];
+let previousChallengeKeyUpAt: number | undefined;
+
+function markFirstChallengeAction(): void {
+  if (firstChallengeActionAt === undefined) {
+    firstChallengeActionAt = performance.now();
+  }
+}
+
+document.addEventListener(
+  "pointermove",
+  (event) => {
+    challengePointerSamples.push({
+      x: Math.round(event.clientX * 2) / 2,
+      y: Math.round(event.clientY * 2) / 2,
+      at: event.timeStamp,
+    });
+    if (challengePointerSamples.length > 2500) {
+      challengePointerSamples.splice(0, 500);
+    }
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    markFirstChallengeAction();
+    challengePointerDowns.set(event.pointerId, event.timeStamp);
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "pointerup",
+  (event) => {
+    const started = challengePointerDowns.get(event.pointerId);
+    if (started !== undefined) {
+      challengeClickDurations.push(Math.max(0, event.timeStamp - started));
+    }
+    challengePointerDowns.delete(event.pointerId);
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "keydown",
+  (event) => {
+    markFirstChallengeAction();
+    if (event.repeat || challengeKeyDowns.has(event.code)) return;
+    challengeKeyDowns.set(event.code, event.timeStamp);
+    if (previousChallengeKeyUpAt !== undefined) {
+      challengeFlightTimes.push(Math.max(0, event.timeStamp - previousChallengeKeyUpAt));
+    }
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "keyup",
+  (event) => {
+    const started = challengeKeyDowns.get(event.code);
+    if (started !== undefined) {
+      challengeKeyDurations.push(Math.max(0, event.timeStamp - started));
+      previousChallengeKeyUpAt = event.timeStamp;
+    }
+    challengeKeyDowns.delete(event.code);
+  },
+  { passive: true },
+);
+document.addEventListener("input", () => {
+  challengeRevisionCount += 1;
+});
+
+function percentileValue(values: number[], fraction: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[
+    Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * fraction)))
+  ] ?? 0;
+}
+
+function buildChallengeBehavior(): Record<string, unknown> {
+  const speeds: number[] = [];
+  const accelerations: number[] = [];
+  let pathLength = 0;
+  let directionChanges = 0;
+  let previousDirection: number | undefined;
+  let previousSpeed: number | undefined;
+  let pauseCount = 0;
+  let pauseTotalMs = 0;
+  for (let index = 1; index < challengePointerSamples.length; index += 1) {
+    const previous = challengePointerSamples[index - 1]!;
+    const current = challengePointerSamples[index]!;
+    const dx = current.x - previous.x;
+    const dy = current.y - previous.y;
+    const dt = Math.max(1, current.at - previous.at);
+    const distance = Math.hypot(dx, dy);
+    pathLength += distance;
+    const speed = (distance / dt) * 1000;
+    speeds.push(speed);
+    if (previousSpeed !== undefined) {
+      accelerations.push(Math.abs(speed - previousSpeed) / (dt / 1000));
+    }
+    previousSpeed = speed;
+    const direction = Math.atan2(dy, dx);
+    if (
+      previousDirection !== undefined &&
+      Math.abs(
+        Math.atan2(
+          Math.sin(direction - previousDirection),
+          Math.cos(direction - previousDirection),
+        ),
+      ) >
+        Math.PI / 5
+    ) {
+      directionChanges += 1;
+    }
+    previousDirection = direction;
+    if (distance < 0.5) {
+      pauseCount += 1;
+      pauseTotalMs += dt;
+    }
+  }
+  const first = challengePointerSamples[0];
+  const last = challengePointerSamples.at(-1);
+  const net = first && last ? Math.hypot(last.x - first.x, last.y - first.y) : 0;
+  const elapsed = Math.max(1, performance.now() - challengeBehaviorStartedAt);
+  return {
+    pointer: {
+      sampleCount: challengePointerSamples.length,
+      durationMs: Math.round(elapsed),
+      pathLengthPx: Number(pathLength.toFixed(2)),
+      netDisplacementPx: Number(net.toFixed(2)),
+      pathEfficiency: pathLength > 0 ? Number(Math.min(1, net / pathLength).toFixed(4)) : 0,
+      speedP10: Number(percentileValue(speeds, 0.1).toFixed(3)),
+      speedP50: Number(percentileValue(speeds, 0.5).toFixed(3)),
+      speedP90: Number(percentileValue(speeds, 0.9).toFixed(3)),
+      accelP50: Number(percentileValue(accelerations, 0.5).toFixed(3)),
+      accelP90: Number(percentileValue(accelerations, 0.9).toFixed(3)),
+      jerkP90: Number(
+        percentileValue(
+          accelerations.map((value, index) =>
+            index === 0
+              ? value
+              : Math.abs(value - (accelerations[index - 1] ?? value)),
+          ),
+          0.9,
+        ).toFixed(3),
+      ),
+      curvatureMean: Number(
+        (directionChanges / Math.max(1, challengePointerSamples.length)).toFixed(4),
+      ),
+      directionChanges,
+      pauseCount,
+      pauseTotalMs: Math.round(pauseTotalMs),
+      clickDownP50Ms: Number(percentileValue(challengeClickDurations, 0.5).toFixed(2)),
+      clickDownP90Ms: Number(percentileValue(challengeClickDurations, 0.9).toFixed(2)),
+      coalescedRatio: 0,
+      pointerTypes: ["mouse"],
+    },
+    keyboard: {
+      keyCount: challengeKeyDurations.length,
+      downUpP50Ms: Number(percentileValue(challengeKeyDurations, 0.5).toFixed(2)),
+      downUpP90Ms: Number(percentileValue(challengeKeyDurations, 0.9).toFixed(2)),
+      flightP10Ms: Number(percentileValue(challengeFlightTimes, 0.1).toFixed(2)),
+      flightP50Ms: Number(percentileValue(challengeFlightTimes, 0.5).toFixed(2)),
+      flightP90Ms: Number(percentileValue(challengeFlightTimes, 0.9).toFixed(2)),
+      intervalEntropy: Number(
+        Math.log2(new Set(challengeFlightTimes.map((value) => Math.round(value / 10))).size + 1).toFixed(3),
+      ),
+      overlapRatio: 0,
+      backspaceRate: 0,
+      compositionCount: 0,
+      compositionP50Ms: 0,
+      pasteRatio: 0,
+      sampleConfidence: Math.min(
+        1,
+        (challengePointerSamples.length + challengeKeyDurations.length) / 80,
+      ),
+    },
+    ...(firstChallengeActionAt !== undefined
+      ? { firstActionDelayMs: Math.round(firstChallengeActionAt - challengeBehaviorStartedAt) }
+      : {}),
+    revisionCount: challengeRevisionCount,
+    sampleConfidence: Math.min(
+      1,
+      (challengePointerSamples.length + challengeKeyDurations.length) / 80,
+    ),
+  };
+}
 const playSequenceButton = document.querySelector<HTMLButtonElement>("#oc-play-sequence");
 const patternGrid = document.querySelector<HTMLElement>("#oc-pattern-grid");
 const patternPlayButton = document.querySelector<HTMLButtonElement>("#oc-pattern-play");
@@ -2198,6 +2393,7 @@ form?.addEventListener("submit", async (event) => {
     payload.coverageMs = motionPoint.coverageMs ?? 0;
   }
 
+  payload.challengeBehavior = buildChallengeBehavior();
   submit.disabled = true;
   setStatus("正在验证…");
   try {

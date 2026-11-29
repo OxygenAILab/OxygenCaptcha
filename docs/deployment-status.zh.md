@@ -2,6 +2,43 @@
 
 当前版本：`v26.0.10`
 
+## v5.1 隔离技术验证
+
+截至 2026-11-29，v5.1 仅部署在 HK 隔离环境，未接入任何生产消费者：
+
+| 项目 | 状态 |
+|---|---|
+| 代码分支 | `codex/v5.1-edge-test` |
+| 测试 API 版本 | `5.1` / `26.0.11-v5.1-draft.1` |
+| 隔离目录 | `/opt/oxygenchallenge-v5-test` |
+| systemd | `oxygenchallenge-v5-test.service` |
+| 监听 | `127.0.0.1:8795` |
+| 健康检查 | `/healthz` 返回 200，`/v5/meta` 返回 `apiVersion=5.1` |
+| 持久层 | SQLite 隔离文件；真实边缘接入前未迁移 PostgreSQL/Redis |
+| 生产服务 | `oxygenchallenge.service:8791` 未重启、未修改 |
+| 公网测试入口 | `https://v5-captcha.oxygenai.top` 已由 Cloudflare 代理并返回健康 |
+| 真实边缘 | 未接入；JA4/JA4H/HTTP2/Header 顺序仅有 fake-edge 签名验证 |
+
+边缘签名烟测已通过：合法签名返回 `201`；nonce 重放、sourceIp 篡改、
+`Content-Digest` 不匹配、超过 30 秒时间窗和未知 keyId 均返回 `409`。
+请求显式携带 EdgeContext 时，即使测试环境设置 `OXY_V5_EDGE_REQUIRED=false`，
+无效签名也不会被降级放行。
+
+源站 vhost 已准备 `v5-captcha.oxygenai.top`，独立反向代理到 `127.0.0.1:8795`，
+OpenResty 配置检查通过。Cloudflare Free 的 Universal SSL 只覆盖
+`*.oxygenai.top`，因此二级 `v5.captcha.oxygenai.top` 不能作为可用的公网测试
+入口；已创建一级 `v5-captcha.oxygenai.top` 的 Proxied A 记录，并验证公网
+`/healthz`、`/v5/meta`、`/v5/gate`、`/docs/v5`、`/openapi.v5.1.json` 和 `/guard.js`
+返回 200。隔离桌面与移动端浏览器流程已在本地 request-origin 路径通过，公网浏览器
+重试已通过，网页控制台与页面错误为 0；仅过滤 Cloudflare 自动注入统计脚本被 CSP 拦截的
+外部噪声。
+
+最终 soak 结果：600 秒、58 轮、194 个请求、0 失败；请求延迟 p50 127 ms、
+p95 242 ms、p99 416 ms、max 550 ms。公网 Playwright 桌面与 390×844 移动端
+三题成功态均通过，失败响应为 0。
+在边缘节点到位前，不将 v5.1 接入 OxygenAccount、OxygenPay、OxygenMail、
+OxygenDrop、NewAPI、Nothing Platform 或 Prima 系列生产路由。
+
 ## 已完成
 
 - HK `154.219.110.138` 上已部署 `/opt/oxygenchallenge`。
@@ -111,6 +148,10 @@ Origin CA 证书；当前按 Full 兼容自签名 origin，公网 smoke 已通�
   现在对默认 API v2 也上报已解析的 `embed.backgroundColor`，入口与展开挑战统一使用
   消费端背景；API v4 仍强制要求背景字段。浏览器探针已验证 v2 入口与挑战状态均为
   `rgb(17, 34, 51)`。
+- 2026-11-29：`v26.0.11-v5.1-draft.1` 完成隔离技术验证：新增 `/v5` 会话、
+  遥测、评估、三题起步挑战、`siteverify`、incident、appeal、clearance、
+  edge heartbeat；加入 Ed25519 签名、canonical JSON、时间窗、nonce 防重放和
+  RFC 9530 `Content-Digest` 校验。测试 API 与生产 API 分目录、分 unit、分端口运行。
 - 2026-11-29：`v26.0.10` 修复 CSS Color 4 宿主背景导致 `/embed` 返回
   `HTTP 400 客户端上下文无效` 的问题。Web Component 现在通过 Canvas 将
   `lab()`、`oklch()`、`color()` 及带透明度颜色统一合成为不透明 `rgb(...)`，
@@ -118,4 +159,4 @@ Origin CA 证书；当前按 Full 兼容自签名 origin，公网 smoke 已通�
   `widget.js`、`widget.css`、`frame.js` 强制 `no-store`，避免后续热修复被
   Cloudflare/浏览器 TTL 拖延。
 
-<!-- Git Hub@OxygenAI Lab | OxygenAILab@ StarsailsClover -->
+<!-- GitHub@OxygenAILab | OxygenAILab@StarsailsClover -->

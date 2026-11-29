@@ -1,0 +1,24 @@
+[Unit]
+Description=OxygenChallenge v5.1 Isolated Test API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=oxygenchallenge-v5
+Group=oxygenchallenge-v5
+WorkingDirectory=/opt/oxygenchallenge-v5-test
+EnvironmentFile=/opt/oxygenchallenge-v5-test/.env
+ExecStart=/usr/local/bin/node --env-file-if-exists=.env /opt/oxygenchallenge-v5-test/dist/server.js
+Restart=on-failure
+RestartSec=3
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/oxygenchallenge-v5-test
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

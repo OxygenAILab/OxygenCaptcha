@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { Readable } from "node:stream";
 import { z } from "zod";
 import {
   renderAnimalSequenceWave,
@@ -42,6 +43,7 @@ import { TokenService } from "./token.js";
 import type {
   AccessibilityNeed,
   AppConfig,
+  ChallengeEvidence,
   ChallengeState,
   ClientContext,
   EmbedContext,
@@ -51,6 +53,15 @@ import type {
 import { MAX_DWELL_MS } from "./types.js";
 import { officialSiteHtml } from "./web.js";
 import { verifyTurnstile } from "./turnstile.js";
+import { registerV5Routes, requestPublicOrigin } from "./v5/routes.js";
+import { V5Service } from "./v5/service.js";
+import { V5Store } from "./v5/store.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    rawBody?: Buffer;
+  }
+}
 
 const CHALLENGE_TYPES = [
   "inverse_occlusion",
@@ -329,6 +340,15 @@ const verifySchema = z.object({
       x: z.number().finite(),
       y: z.number().finite(),
       elapsedMs: z.number().int().min(0).max(25_000),
+    })
+    .optional(),
+  challengeBehavior: z
+    .object({
+      pointer: z.record(z.string(), z.unknown()).optional(),
+      keyboard: z.record(z.string(), z.unknown()).optional(),
+      firstActionDelayMs: z.number().int().min(0).max(900_000).optional(),
+      revisionCount: z.number().int().min(0).max(100).optional(),
+      sampleConfidence: z.number().min(0).max(1).optional(),
     })
     .optional(),
 });
@@ -701,7 +721,7 @@ function challengeBody(
   apiVersion: ApiVersion = API_VERSION,
 ): string {
   const id = escapeHtml(state.id);
-  const base = escapeHtml(apiBase(config));
+  const base = "";
   const assetPrefix = apiPrefix(apiVersion);
 
   if (state.type === "grid_select" && state.grid) {
@@ -1105,9 +1125,9 @@ function embedHtml(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>OxygenChallenge</title>
-  <link rel="stylesheet" href="${escapeHtml(apiBase(config))}/widget.css?v=${ASSET_VERSION}">
+  <link rel="stylesheet" href="/widget.css?v=${ASSET_VERSION}">
   ${state.type === "turnstile" ? '<script defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>' : ""}
-  <script defer src="${escapeHtml(apiBase(config))}/frame.js?v=${ASSET_VERSION}"></script>
+  <script defer src="/frame.js?v=${ASSET_VERSION}"></script>
 </head>
 <body class="oc-frame" style="${embedStyleFor(state)}" data-challenge-type="${escapeHtml(state.type)}" data-test-mode="${testMode ? "1" : "0"}" data-risk="${escapeHtml(state.risk ?? "low")}" data-bypass="${state.bypass ? "1" : "0"}">
   <main class="oc-shell" data-api-version="${apiVersion}" data-challenge-id="${escapeHtml(state.id)}" data-site-key="${escapeHtml(state.siteKey)}" data-action="${escapeHtml(state.action)}" data-session-id="${escapeHtml(state.sessionId ?? "")}" data-parent-origin="${escapeHtml(parentOrigin)}" data-preview="${state.preview ? "1" : "0"}" data-bypass="${state.bypass ? "1" : "0"}" data-swap-allowed="${state.swapAllowed ? "1" : "0"}">
@@ -1136,7 +1156,7 @@ function embedHtml(
       <footer class="oc-footer">
         <div class="oc-legal">
           <span class="oc-brand-note">安全验证由 OxygenChallenge 提供</span>
-          <p>与此 Captcha 交互即代表您同意我们的<a href="${escapeHtml(apiBase(config))}/privacy-policy" target="_blank" rel="noopener noreferrer">隐私政策</a>和<a href="${escapeHtml(apiBase(config))}/user-agreement" target="_blank" rel="noopener noreferrer">用户条款</a></p>
+          <p>与此 Captcha 交互即代表您同意我们的<a href="/privacy-policy" target="_blank" rel="noopener noreferrer">隐私政策</a>和<a href="/user-agreement" target="_blank" rel="noopener noreferrer">用户条款</a></p>
         </div>
         <div class="oc-footer-actions">
           <button class="oc-text-button" id="oc-accessible" type="button" aria-label="切换到无障碍验证"><span class="oc-sr-only">无障碍验证</span></button>
@@ -1168,7 +1188,7 @@ function entryHtml(
   },
   config: AppConfig,
 ): string {
-  const base = escapeHtml(apiBase(config));
+  const base = "";
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1217,6 +1237,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   challenges: ChallengeStore;
   tokens: TokenService;
   platformStore: PlatformStore;
+  v5Store?: V5Store;
+  v5Service?: V5Service;
 }> {
   const config = options.config ?? loadConfig();
   const tokens = new TokenService(config.publicOrigin, config.tokenTtlSeconds, config.tokenSeed);
@@ -1236,6 +1258,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   await platformStore.load();
   const challenges = new ChallengeStore(config, tokens);
   const riskTracker = new RiskTracker();
+  const v5Store = config.v5 ? new V5Store(config.v5.databaseFile) : undefined;
+  const v5Service =
+    v5Store && config.v5
+      ? new V5Service(config, config.v5, v5Store, challenges, tokens, riskTracker)
+      : undefined;
   const verifyTurnstileToken =
     options.turnstileVerifier ??
     ((secret: string, token: string, remoteIp?: string) =>
@@ -1244,6 +1271,22 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     logger: options.logger === false ? false : { level: process.env.LOG_LEVEL ?? "info" },
     bodyLimit: 256 * 1024,
     trustProxy: true,
+  });
+
+  app.addHook("preParsing", async (request, _reply, payload) => {
+    if (
+      !request.url.startsWith("/v5/") ||
+      request.method === "GET" ||
+      request.method === "HEAD"
+    ) {
+      return payload;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of payload) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    request.rawBody = Buffer.concat(chunks);
+    return Readable.from(request.rawBody);
   });
 
   await app.register(helmet, {
@@ -1284,6 +1327,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     max: config.rateLimitMax,
     timeWindow: "1 minute",
   });
+
+  if (v5Store) {
+    app.addHook("onClose", async () => {
+      v5Store.close();
+    });
+  }
 
   const publicDir = options.publicDir ?? defaultPublicDir();
   if (existsSync(publicDir)) {
@@ -1363,6 +1412,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     ["/docs/embed", "embed"],
     ["/docs/integration", "integration"],
     ["/docs/platform", "platform"],
+    ["/docs/v5", "v5"],
   ] as const) {
     app.get(path, async (_request, reply) => {
       reply
@@ -1774,7 +1824,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
       }
     }
 
-    const result = challenges.verify(state.id, {
+    const evidence: ChallengeEvidence = {
       ...(parsed.data.answer ? { answer: parsed.data.answer } : {}),
       ...(parsed.data.selectedIndices ? { selectedIndices: parsed.data.selectedIndices } : {}),
       ...(parsed.data.holdMs !== undefined ? { holdMs: parsed.data.holdMs } : {}),
@@ -1794,7 +1844,75 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
       ...(parsed.data.audioTakes ? { audioTakes: parsed.data.audioTakes } : {}),
       ...(state.type === "turnstile" ? { turnstilePassed } : {}),
       ...(parsed.data.point ? { point: parsed.data.point } : {}),
-    });
+      ...(parsed.data.challengeBehavior
+        ? {
+            challengeBehavior:
+              parsed.data.challengeBehavior as NonNullable<
+                ChallengeEvidence["challengeBehavior"]
+              >,
+          }
+        : {}),
+    };
+
+    if (
+      v5Service &&
+      v5Store &&
+      state.sessionId &&
+      v5Store.getAssessmentByChallengeSession(state.sessionId)
+    ) {
+      const v5Result = v5Service.verify(
+        state.id,
+        evidence,
+        request.headers,
+        requestPublicOrigin(request),
+      );
+      if ("stepPassed" in v5Result && v5Result.stepPassed) {
+        return reply.send({
+          verified: false,
+          stepPassed: true,
+          code: "STEP_PASSED",
+          step: v5Result.step,
+          totalSteps: v5Result.totalSteps,
+          nextEmbedUrl: v5Result.nextChallenge.embedUrl,
+        });
+      }
+      if ("verified" in v5Result && v5Result.verified === false) {
+        return reply.send(v5Result);
+      }
+      if ("decision" in v5Result && v5Result.decision === "allow") {
+        return reply.send({
+          verified: true,
+          token: v5Result.token,
+          assuranceLevel: "A1",
+          action: state.action,
+          siteKey: state.siteKey,
+          sessionId: state.sessionId,
+          risk: state.risk ?? "low",
+          stepsCompleted: state.totalSteps ?? 1,
+          expiresAt: v5Result.expiresAt,
+        });
+      }
+      if ("decision" in v5Result && v5Result.decision === "challenge") {
+        return reply.send({
+          verified: false,
+          stepPassed: true,
+          code: "STEP_PASSED",
+          step: 1,
+          totalSteps: v5Result.nextChallenge.totalSteps,
+          nextEmbedUrl: v5Result.nextChallenge.embedUrl,
+        });
+      }
+      if ("decision" in v5Result && v5Result.decision === "blocked") {
+        return reply.send({
+          verified: false,
+          code: "BLOCKED_BY_RISK_POLICY",
+          incident: v5Result.incident,
+        });
+      }
+      return reply.send(v5Result);
+    }
+
+    const result = challenges.verify(state.id, evidence);
     logVerification(request, state, result);
     if (result.kind === "verified") {
       return reply.send(result.receipt);
@@ -2254,7 +2372,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
   await registerPlatform(app, config, platformStore);
 
-  return { app, config, challenges, tokens, platformStore };
+  if (v5Service && v5Store) {
+    registerV5Routes(app, config, v5Service, v5Store);
+  }
+
+  return {
+    app,
+    config,
+    challenges,
+    tokens,
+    platformStore,
+    ...(v5Store ? { v5Store } : {}),
+    ...(v5Service ? { v5Service } : {}),
+  };
 }
 
 function findState(challenges: ChallengeStore, request: FastifyRequest): ChallengeState | undefined {

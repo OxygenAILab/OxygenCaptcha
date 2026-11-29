@@ -21,6 +21,16 @@
 | `OXYGENACCOUNT_ISSUER` | 开放平台 | `https://account.oxygenai.top` | OxygenAccount OIDC issuer |
 | `OXYGENACCOUNT_CLIENT_ID` | 开放平台 | - | OAuth client id |
 | `OXYGENACCOUNT_CLIENT_SECRET` | 开放平台 | - | OAuth client secret |
+| `OXY_V5_ENABLED` | v5.1 | `true` | 开启 v5.1 路由；未开启时 v1/v2/v4 不受影响 |
+| `OXY_V5_PUBLIC_ORIGIN` | v5.1 | `https://v5-captcha.oxygenai.top` | v5.1 对外或隔离测试入口 |
+| `OXY_V5_DATABASE_FILE` | v5.1 | `.data/v5.sqlite` | v5.1 隔离持久层；生产扩容前必须迁移到 PostgreSQL/Redis 组合 |
+| `OXY_V5_CLEARANCE_SECRET` | v5.1 生产 | - | 至少 32 字节，签 clearance token |
+| `OXY_V5_EDGE_KEYS_JSON` | v5.1 边缘 | JSON | `keyId -> {nodeId, publicKey, status}` registry |
+| `OXY_V5_EDGE_REQUIRED` | v5.1 | `false`（隔离测试）/`true`（边缘验收） | 缺少 EdgeContext 时是否拒绝；显式提交无效边缘签名始终 fail-closed |
+| `OXY_V5_BAN_ENABLED` | v5.1 | `false`（灰度前） | 是否允许阶梯封禁 |
+| `OXY_V5_BAN_LADDER_SECONDS` | v5.1 | `1800,3600,21600,...,315360000` | 30 分钟到 3650 天阶梯 |
+| `OXY_V5_TEST_MODE` | v5.1 隔离 | `true` | 固定测试题型；生产必须关闭 |
+| `OXY_V5_TEST_CHALLENGE_TYPES` | v5.1 隔离 | `human_check,semantic_pick,rotate_align` | 仅测试模式读取 |
 
 `OXY_SITES_JSON` 的 secret 只放在服务器环境，不写进仓库或前端。
 当前公共演示 key 的 secret 与 token seed 已登记在
@@ -74,6 +84,15 @@ systemctl enable --now oxygenchallenge
 systemctl status oxygenchallenge
 ```
 
+v5.1 隔离测试使用独立单元和端口，不覆盖现有 `oxygenchallenge`：
+
+```bash
+systemctl status oxygenchallenge-v5-test
+curl -fsS http://127.0.0.1:8795/healthz
+curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.1' \
+  http://127.0.0.1:8795/v5/meta
+```
+
 ## Nginx
 
 使用 `deploy/nginx-captcha.conf` 作为反向代理模板：
@@ -82,6 +101,35 @@ systemctl status oxygenchallenge
 - 不缓存 `/v1/` 和 `/embed`。
 - 传递 `Host`、`X-Real-IP`、`X-Forwarded-For`。
 - API 和 Widget 使用同一 host，避免跨域。
+
+隔离测试域名使用 `deploy/nginx-captcha-v5-test.conf`。Cloudflare Free 的
+Universal SSL 只覆盖一级 `*.oxygenai.top`，因此不能直接用二级
+`v5.captcha.oxygenai.top` 做公网测试；当前一级测试入口是
+`v5-captcha.oxygenai.top`，独立反向代理到 `127.0.0.1:8795`。
+
+## v5.1 边缘签名烟测
+
+边缘签名请求必须同时发送：
+
+```text
+X-Oxygen-Challenge-API-Version: 5.1
+X-OC-Edge-Key-Id
+X-OC-Edge-Timestamp
+X-OC-Edge-Nonce
+X-OC-Edge-Signature
+Content-Digest: sha-256=:base64:
+```
+
+运行负向回归（合法签名、nonce 重放、sourceIp 篡改、摘要篡改、过期时间戳、未知 key）：
+
+```powershell
+$env:OXY_V5_BASE = "http://127.0.0.1:8795"
+$env:OXY_V5_EDGE_PRIVATE_KEY = "<edge private key path>"
+node --import tsx scripts/v5-edge-smoke.ts
+```
+
+`edgeRequired=false` 只表示允许“完全没有 EdgeContext”的浏览器路径；一旦请求显式带了
+边缘字段，摘要、签名、时间窗、keyId 或 nonce 任一失败都会返回 `409`。
 
 ## 健康检查
 
@@ -93,4 +141,4 @@ curl -fsS http://127.0.0.1:8791/healthz
 
 当前 Challenge 和令牌消费状态在单进程内存中。扩展为多实例前必须迁移到 Redis/Valkey，并保证 challenge 消费和 token replay 检查原子化。
 
-<!-- G itHub@OxygenAILab | OxygenAILab@StarsailsClo ver -->
+<!-- GitHub@OxygenAILab | OxygenAILab@StarsailsClover -->

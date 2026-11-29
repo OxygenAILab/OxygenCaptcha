@@ -23,6 +23,35 @@ export type AppConfig = {
   oxygenAccountIssuer?: string;
   oxygenAccountClientId?: string;
   oxygenAccountClientSecret?: string;
+  v5?: V5Config;
+};
+
+export type V5EdgeKey = {
+  nodeId: string;
+  publicKey: string;
+  status?: "active" | "retired";
+};
+
+export type V5Config = {
+  databaseFile: string;
+  publicOrigin: string;
+  policyVersion: string;
+  sessionTtlSeconds: number;
+  clearanceTtlSeconds: number;
+  clearanceSecret: Buffer;
+  edgeMaxSkewSeconds: number;
+  edgeKeys: Record<string, V5EdgeKey>;
+  edgeRequired: boolean;
+  banEnabled: boolean;
+  banLadderSeconds: number[];
+  testMode: boolean;
+  observeThreshold: number;
+  challengeThreshold: number;
+  allowTrustThreshold: number;
+  banTrustThreshold: number;
+  minChallengeSteps: number;
+  maxChallengeSteps: number;
+  testChallengeTypes?: ChallengeType[];
 };
 
 export type ChallengeType =
@@ -101,6 +130,63 @@ export type ClientContext = {
     pixelRatio: number;
     colorDepth?: number;
   };
+};
+
+export type PointerWindow = {
+  sampleCount: number;
+  durationMs: number;
+  pathLengthPx: number;
+  netDisplacementPx: number;
+  pathEfficiency: number;
+  speedP10: number;
+  speedP50: number;
+  speedP90: number;
+  accelP50: number;
+  accelP90: number;
+  jerkP90: number;
+  curvatureMean: number;
+  directionChanges: number;
+  pauseCount: number;
+  pauseTotalMs: number;
+  clickDownP50Ms: number;
+  clickDownP90Ms: number;
+  coalescedRatio: number;
+  pointerTypes: Array<"mouse" | "pen" | "touch">;
+};
+
+export type KeyboardWindow = {
+  keyCount: number;
+  downUpP50Ms: number;
+  downUpP90Ms: number;
+  flightP10Ms: number;
+  flightP50Ms: number;
+  flightP90Ms: number;
+  intervalEntropy: number;
+  overlapRatio: number;
+  backspaceRate: number;
+  compositionCount: number;
+  compositionP50Ms: number;
+  pasteRatio: number;
+  sampleConfidence: number;
+};
+
+export type BehaviorWindow = {
+  windowStart: string;
+  windowEnd: string;
+  pageClass?: string;
+  pointer?: Partial<PointerWindow>;
+  keyboard?: Partial<KeyboardWindow>;
+  visible?: boolean;
+  focused?: boolean;
+  sampleConfidence: number;
+};
+
+export type ChallengeBehaviorEvidence = {
+  pointer?: Partial<PointerWindow>;
+  keyboard?: Partial<KeyboardWindow>;
+  firstActionDelayMs?: number;
+  revisionCount?: number;
+  sampleConfidence?: number;
 };
 
 export type GridState = {
@@ -283,6 +369,7 @@ export type ChallengeEvidence = {
     y: number;
     elapsedMs: number;
   };
+  challengeBehavior?: ChallengeBehaviorEvidence;
 };
 
 export type ChallengeState = {

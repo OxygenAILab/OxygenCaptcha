@@ -272,17 +272,20 @@ export class ChallengeStore {
     bypass = false,
     accessibilityNeeds: AccessibilityNeed[] = [],
     embed?: EmbedContext,
+    explicitTypes?: ChallengeType[],
   ): ChallengeState {
     this.cleanup();
 
     const hasAccessibilityNeeds = accessible && accessibilityNeeds.length > 0;
     const totalSteps =
-      bypass ||
-      preview ||
-      (accessible && !hasAccessibilityNeeds) ||
-      (requestedType && !hasAccessibilityNeeds)
-      ? 1
-      : (requestedSteps ?? RISK_STEPS[risk]);
+      explicitTypes && explicitTypes.length > 0
+        ? explicitTypes.length
+        : bypass ||
+            preview ||
+            (accessible && !hasAccessibilityNeeds) ||
+            (requestedType && !hasAccessibilityNeeds)
+          ? 1
+          : (requestedSteps ?? RISK_STEPS[risk]);
     const sessionId = randomBytes(18).toString("base64url");
     const now = Date.now();
     const expiresAt = now + this.config.challengeTtlSeconds * 1000;
@@ -290,17 +293,19 @@ export class ChallengeStore {
       deviceClass === "mobile" && requestedType === "key_pointer"
         ? undefined
         : requestedType;
-    const types = bypass
-      ? (["human_check"] as ChallengeType[])
-      : chooseTypes(
-          totalSteps,
-          this.availableTypes(deviceClass, accessibilityNeeds),
-          hasAccessibilityNeeds
-            ? undefined
-            : accessible
-              ? "inverse_occlusion"
-              : explicitType,
-        );
+    const types = explicitTypes?.length
+      ? explicitTypes.slice(0, totalSteps)
+      : bypass
+        ? (["human_check"] as ChallengeType[])
+        : chooseTypes(
+            totalSteps,
+            this.availableTypes(deviceClass, accessibilityNeeds),
+            hasAccessibilityNeeds
+              ? undefined
+              : accessible
+                ? "inverse_occlusion"
+                : explicitType,
+          );
     const session: ChallengeSessionState = {
       id: sessionId,
       siteKey,

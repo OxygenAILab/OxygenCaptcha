@@ -1,0 +1,595 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { isIP } from "node:net";
+import { z } from "zod";
+import {
+  getSite,
+  siteAllowsAction,
+  siteAllowsOrigin,
+} from "../site.js";
+import type { AppConfig, ChallengeEvidence } from "../types.js";
+import type { EdgeContext } from "./edge.js";
+import type { V5Service } from "./service.js";
+import type { V5Store } from "./store.js";
+
+const optionalNumber = z.number().finite().optional();
+
+const pointerWindowSchema = z
+  .object({
+    sampleCount: z.number().int().min(0).optional(),
+    durationMs: z.number().int().min(0).optional(),
+    pathLengthPx: z.number().min(0).optional(),
+    netDisplacementPx: z.number().min(0).optional(),
+    pathEfficiency: z.number().min(0).max(1).optional(),
+    speedP10: z.number().min(0).optional(),
+    speedP50: z.number().min(0).optional(),
+    speedP90: z.number().min(0).optional(),
+    accelP50: z.number().min(0).optional(),
+    accelP90: z.number().min(0).optional(),
+    jerkP90: z.number().min(0).optional(),
+    curvatureMean: z.number().min(0).optional(),
+    directionChanges: z.number().int().min(0).optional(),
+    pauseCount: z.number().int().min(0).optional(),
+    pauseTotalMs: z.number().int().min(0).optional(),
+    clickDownP50Ms: z.number().min(0).optional(),
+    clickDownP90Ms: z.number().min(0).optional(),
+    coalescedRatio: z.number().min(0).max(1).optional(),
+    pointerTypes: z.array(z.enum(["mouse", "pen", "touch"])).max(3).optional(),
+  })
+  .optional();
+
+const keyboardWindowSchema = z
+  .object({
+    keyCount: z.number().int().min(0).optional(),
+    downUpP50Ms: z.number().min(0).optional(),
+    downUpP90Ms: z.number().min(0).optional(),
+    flightP10Ms: z.number().min(0).optional(),
+    flightP50Ms: z.number().min(0).optional(),
+    flightP90Ms: z.number().min(0).optional(),
+    intervalEntropy: z.number().min(0).optional(),
+    overlapRatio: z.number().min(0).max(1).optional(),
+    backspaceRate: z.number().min(0).max(1).optional(),
+    compositionCount: z.number().int().min(0).optional(),
+    compositionP50Ms: z.number().min(0).optional(),
+    pasteRatio: z.number().min(0).max(1).optional(),
+    sampleConfidence: z.number().min(0).max(1).optional(),
+  })
+  .optional();
+
+const behaviorWindowSchema = z.object({
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  pageClass: z.string().max(64).optional(),
+  pointer: pointerWindowSchema,
+  keyboard: keyboardWindowSchema,
+  visible: z.boolean().optional(),
+  focused: z.boolean().optional(),
+  sampleConfidence: z.number().min(0).max(1),
+});
+
+const edgeContextSchema = z.object({
+  nodeId: z.string().min(3).max(128),
+  region: z.string().min(2).max(64),
+  sourceIp: z.string().refine((value) => isIP(value) !== 0),
+  asn: z.number().int().min(0).optional(),
+  country: z.string().length(2).optional(),
+  observedAt: z.string().datetime(),
+  tls: z
+    .object({
+      version: z.string().max(32).optional(),
+      alpn: z.string().max(32).optional(),
+      ja4: z.string().max(256).optional(),
+      ja4h: z.string().max(256).optional(),
+      sniHash: z.string().max(128).optional(),
+    })
+    .optional(),
+  http: z
+    .object({
+      version: z.enum(["1.1", "2", "3"]).optional(),
+      headerCount: z.number().int().min(0).optional(),
+      headerOrderHash: z.string().max(128).optional(),
+      h2SettingsHash: z.string().max(128).optional(),
+      h2WindowHash: z.string().max(128).optional(),
+      h2PriorityHash: z.string().max(128).optional(),
+    })
+    .optional(),
+  timing: z
+    .object({
+      connectionMs: optionalNumber,
+      tlsHandshakeMs: optionalNumber,
+      requestStartOffsetMs: optionalNumber,
+    })
+    .optional(),
+  riskHints: z
+    .object({
+      datacenter: z.boolean().optional(),
+      proxy: z.boolean().optional(),
+      tor: z.boolean().optional(),
+      webFetchShape: z.boolean().optional(),
+      headlessHeaderProfile: z.boolean().optional(),
+    })
+    .optional(),
+  resourceGraphScore: z.number().min(0).max(100).optional(),
+  keyId: z.string().min(3).max(128),
+  timestamp: z.string().datetime(),
+  nonce: z.string().min(16).max(128),
+  signature: z.string().min(32).max(4096).optional(),
+});
+
+const fingerprintSchema = z.object({
+  compositeId: z.string().min(8).max(128),
+  confidence: z.number().min(0).max(1),
+  keyProof: z.string().max(8192).optional(),
+  components: z.record(z.string().max(64), z.string().max(256)).optional(),
+});
+
+const createSessionSchema = z.object({
+  siteKey: z.string().min(3).max(128),
+  action: z.string().min(1).max(64),
+  origin: z.string().url(),
+  fingerprint: fingerprintSchema,
+  clientContext: z.record(z.string(), z.unknown()).optional(),
+  embed: z
+    .object({
+      backgroundColor: z.string().max(64).optional(),
+      width: z.number().int().min(240).max(1200).optional(),
+      height: z.number().int().min(72).max(1200).optional(),
+      placement: z
+        .enum(["inline", "modal", "sidebar", "fullscreen"])
+        .optional(),
+    })
+    .optional(),
+  edge: edgeContextSchema.optional(),
+});
+
+const telemetrySchema = z.object({
+  sessionId: z.string().min(8).max(128),
+  sequence: z.number().int().min(0),
+  window: behaviorWindowSchema,
+});
+
+const assessSchema = z.object({
+  sessionId: z.string().min(8).max(128),
+  siteKey: z.string().min(3).max(128),
+  action: z.string().min(1).max(64),
+  requestContext: z.object({
+    path: z.string().max(2048).optional(),
+    method: z.string().max(16).optional(),
+    navigation: z.boolean().optional(),
+    protectedAction: z.boolean().optional(),
+    resourceGraphScore: z.number().min(0).max(100).optional(),
+    webFetchSuspect: z.boolean().optional(),
+  }),
+  behaviorWindowIds: z.array(z.string()).max(8).optional(),
+  edge: edgeContextSchema.optional(),
+});
+
+const challengeBehaviorSchema = z
+  .object({
+    pointer: pointerWindowSchema,
+    keyboard: keyboardWindowSchema,
+    firstActionDelayMs: z.number().int().min(0).max(900_000).optional(),
+    revisionCount: z.number().int().min(0).max(100).optional(),
+    sampleConfidence: z.number().min(0).max(1).optional(),
+  })
+  .optional();
+
+const verifySchema = z
+  .object({
+    answer: z.string().max(64).optional(),
+    selectedIndices: z.array(z.number().int().min(0)).max(16).optional(),
+    holdMs: z.number().int().min(0).optional(),
+    distance: z.number().min(0).optional(),
+    dwellMs: z.number().int().min(0).max(900_000).optional(),
+    turnstileToken: z.string().max(2048).optional(),
+    challengeBehavior: challengeBehaviorSchema,
+    point: z
+      .object({
+        x: z.number().finite(),
+        y: z.number().finite(),
+        elapsedMs: z.number().int().min(0),
+      })
+      .optional(),
+    coverageMs: z.number().int().min(0).optional(),
+    keyCode: z.string().max(32).optional(),
+    angle: z.number().min(-180).max(180).optional(),
+  })
+  .passthrough();
+
+const clearanceSchema = z.object({
+  siteKey: z.string().min(3).max(128),
+  action: z.string().min(1).max(64),
+  origin: z.string().url(),
+  clearanceToken: z.string().max(4096).optional(),
+  fingerprint: fingerprintSchema,
+  requestContext: z.record(z.string(), z.unknown()).optional(),
+  edge: edgeContextSchema.optional(),
+});
+
+const siteverifySchema = z.object({
+  secret: z.string().min(1).max(512),
+  response: z.string().min(1).max(4096),
+  action: z.string().min(1).max(64),
+  remoteIp: z.string().refine((value) => isIP(value) !== 0).optional(),
+});
+
+const heartbeatSchema = z.object({
+  edge: edgeContextSchema,
+  status: z.enum(["healthy", "degraded", "draining"]).optional(),
+  activeConnections: z.number().int().min(0).optional(),
+  configVersion: z.string().max(128).optional(),
+});
+
+const appealSchema = z.object({
+  incidentId: z.string().min(8).max(128),
+  email: z.string().email().max(320).optional(),
+  message: z.string().min(10).max(4000),
+});
+
+async function apiVersionRequired(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  const value = request.headers["x-oxygen-challenge-api-version"];
+  const normalized = Array.isArray(value) ? value[0] : value;
+  if (normalized !== "5.1") {
+    await reply.code(426).send({
+      error: "api_version_required",
+      required_version: "5.1",
+    });
+  }
+}
+
+function validationError(reply: FastifyReply, error: z.ZodError) {
+  return reply.code(400).send({
+    error: "INVALID_REQUEST",
+    issues: error.issues,
+  });
+}
+
+function serviceError(reply: FastifyReply, error: unknown) {
+  const candidate = error as {
+    statusCode?: number;
+    code?: string;
+    message?: string;
+    edgeVerification?: unknown;
+  };
+  return reply.code(candidate.statusCode ?? 500).send({
+    error: candidate.code ?? "V5_INTERNAL_ERROR",
+    message: candidate.message ?? "Unexpected v5 error",
+    ...(candidate.edgeVerification
+      ? { edgeVerification: candidate.edgeVerification }
+      : {}),
+  });
+}
+
+function siteFor(config: AppConfig, siteKey: string) {
+  const site = getSite(config, siteKey);
+  if (!site) {
+    throw Object.assign(new Error("SITE_NOT_FOUND"), {
+      statusCode: 404,
+      code: "SITE_NOT_FOUND",
+    });
+  }
+  return site;
+}
+
+function requireAction(site: ReturnType<typeof siteFor>, action: string): void {
+  if (!siteAllowsAction(site, action)) {
+    throw Object.assign(new Error("ACTION_NOT_ALLOWED"), {
+      statusCode: 403,
+      code: "ACTION_NOT_ALLOWED",
+    });
+  }
+}
+
+export function requestPublicOrigin(request: FastifyRequest): string | undefined {
+  const forwardedHost = request.headers["x-forwarded-host"];
+  const hostHeader = forwardedHost ?? request.headers.host;
+  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+  if (!host) {
+    return undefined;
+  }
+  const forwardedProto = request.headers["x-forwarded-proto"];
+  const protoHeader = forwardedProto ?? request.protocol;
+  const proto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
+  return `${proto || "http"}://${host.split(",")[0]?.trim()}`;
+}
+
+export function registerV5Routes(
+  app: FastifyInstance,
+  config: AppConfig,
+  service: V5Service,
+  store: V5Store,
+): void {
+  const v5 = config.v5;
+  if (!v5) {
+    return;
+  }
+
+  app.get("/v5/meta", async () => ({
+    name: "OxygenChallenge",
+    version: "26.0.11-v5.1-draft.1",
+    apiVersion: "5.1",
+    apiMajor: 5,
+    apiMinor: 1,
+    policyVersion: v5.policyVersion,
+    modelVersion: "heuristic-2026-11-29.1",
+    schemaVersion: "5.1.0-draft.1",
+    banLadderVersion: "2026-11-29.1",
+    challengeFloor: v5.minChallengeSteps,
+    edgeSupported: true,
+    edgeAlgorithms: ["ja4", "ja4h", "http2", "header-order", "tls"],
+    status: v5.testMode ? "test" : "active",
+    testMode: v5.testMode,
+    banEnabled: v5.banEnabled,
+  }));
+
+  app.post(
+    "/v5/sessions",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = createSessionSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        const site = siteFor(config, parsed.data.siteKey);
+        requireAction(site, parsed.data.action);
+        if (!siteAllowsOrigin(site, parsed.data.origin)) {
+          throw Object.assign(new Error("ORIGIN_NOT_ALLOWED"), {
+            statusCode: 403,
+            code: "ORIGIN_NOT_ALLOWED",
+          });
+        }
+        const result = service.createSession({
+          site,
+          siteKey: parsed.data.siteKey,
+          action: parsed.data.action,
+          origin: parsed.data.origin,
+          fingerprint: parsed.data.fingerprint,
+          clientContext: parsed.data.clientContext,
+          edge: parsed.data.edge as EdgeContext | undefined,
+          headers: request.headers,
+          rawBody: request.rawBody,
+        });
+        return reply.code(201).send(result);
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/v5/telemetry",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = telemetrySchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        return reply.code(202).send(
+          service.addTelemetry(
+            parsed.data.sessionId,
+            parsed.data.sequence,
+            parsed.data.window as import("../types.js").BehaviorWindow,
+          ),
+        );
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/v5/assess",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = assessSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        const site = siteFor(config, parsed.data.siteKey);
+        requireAction(site, parsed.data.action);
+        const origin = service.verifyRequestOrigin(site, request.headers);
+        return service.assess({
+          sessionId: parsed.data.sessionId,
+          siteKey: parsed.data.siteKey,
+          action: parsed.data.action,
+          origin,
+          requestContext: parsed.data.requestContext as {
+            path?: string | undefined;
+            method?: string | undefined;
+            navigation?: boolean | undefined;
+            protectedAction?: boolean | undefined;
+            resourceGraphScore?: number | undefined;
+            webFetchSuspect?: boolean | undefined;
+          },
+          edge: parsed.data.edge as EdgeContext | undefined,
+          headers: request.headers,
+          rawBody: request.rawBody,
+          publicOrigin: requestPublicOrigin(request),
+          ip: request.ip,
+        });
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.get(
+    "/v5/challenges/:challengeId",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const params = z
+        .object({ challengeId: z.string().min(8).max(128) })
+        .safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+      const challenge = service.challenge(
+        params.data.challengeId,
+        requestPublicOrigin(request),
+      );
+      return challenge
+        ? challenge
+        : reply.code(404).send({ error: "CHALLENGE_NOT_FOUND" });
+    },
+  );
+
+  app.post(
+    "/v5/challenges/:challengeId/verify",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const params = z
+        .object({ challengeId: z.string().min(8).max(128) })
+        .safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+      const parsed = verifySchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        return service.verify(
+          params.data.challengeId,
+          parsed.data as ChallengeEvidence,
+          request.headers,
+          requestPublicOrigin(request),
+        );
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/v5/clearance/check",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = clearanceSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        return service.checkClearance({
+          siteKey: parsed.data.siteKey,
+          action: parsed.data.action,
+          origin: parsed.data.origin,
+          clearanceToken: parsed.data.clearanceToken,
+          fingerprint: parsed.data.fingerprint as {
+            compositeId: string;
+            confidence: number;
+            keyProof?: string | undefined;
+          },
+          edge: parsed.data.edge as EdgeContext | undefined,
+          headers: request.headers,
+          rawBody: request.rawBody,
+        });
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/v5/siteverify",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = siteverifySchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      return service.siteverify(parsed.data);
+    },
+  );
+
+  app.post(
+    "/v5/edge/heartbeat",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = heartbeatSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        return service.heartbeat({
+          edge: parsed.data.edge as EdgeContext,
+          headers: request.headers,
+          rawBody: request.rawBody,
+          status: parsed.data.status as string | undefined,
+          activeConnections: parsed.data.activeConnections as number | undefined,
+          configVersion: parsed.data.configVersion as string | undefined,
+        });
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.get(
+    "/v5/incidents/:incidentId",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const params = z
+        .object({ incidentId: z.string().min(8).max(128) })
+        .safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+      const incident = service.incident(params.data.incidentId);
+      return incident
+        ? incident
+        : reply.code(404).send({ error: "INCIDENT_NOT_FOUND" });
+    },
+  );
+
+  app.post(
+    "/v5/appeals",
+    { preHandler: apiVersionRequired },
+    async (request, reply) => {
+      const parsed = appealSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        return reply.code(202).send(
+          service.appeal(parsed.data as {
+            incidentId: string;
+            email?: string | undefined;
+            message: string;
+          }),
+        );
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.get("/v5/demo", async (_request, reply) => {
+    reply
+      .type("text/html")
+      .header(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
+      );
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>OxygenChallenge v5.1 Test</title><style>body{margin:0;background:#f5f7fb;color:#172033;font:16px system-ui}main{max-width:760px;margin:48px auto;padding:28px;background:#fff;border-top:4px solid #2364e8}button{min-height:44px;padding:0 16px;border:0;background:#2364e8;color:#fff;font:600 14px system-ui;cursor:pointer}pre{white-space:pre-wrap;background:#f0f3f8;padding:16px;overflow:auto}.test{color:#a33;font-size:12px}</style></head><body><main><h1>OxygenChallenge v5.1</h1><p class="test">TEST ONLY · ${escapeHtml(v5.publicOrigin)}</p><p>该页面只验证 v5.1 测试 API、行为采集和挑战链路。</p><button id="start">开始测试</button><pre id="out">等待开始</pre></main><script src="/guard.js" data-auto="0"></script><script>
+const out=document.getElementById('out');
+document.getElementById('start').addEventListener('click',async()=>{
+  try{
+    out.textContent='正在创建会话…';
+    const result=await window.OxygenGuard.start({siteKey:${JSON.stringify(config.sites[0]?.key ?? "oc_v5_test")},action:'submit',protectedAction:true});
+    out.textContent=JSON.stringify(result,null,2);
+  }catch(error){out.textContent=String(error.stack||error)}
+});
+</script></body></html>`;
+  });
+
+  app.get("/v5/gate", async (request, reply) => {
+    const query = z
+      .object({
+        siteKey: z.string().min(3).max(128),
+        action: z.string().min(1).max(64).default("submit"),
+        origin: z.string().url().optional(),
+      })
+      .safeParse(request.query);
+    if (!query.success) return validationError(reply, query.error);
+    reply
+      .type("text/html")
+      .header("X-Robots-Tag", "noindex, nofollow")
+      .header(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
+      );
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>OxygenChallenge Risk Test</title><style>body{margin:0;background:#101827;color:#f6f7f9;font:16px system-ui}main{max-width:760px;margin:48px auto;padding:28px}h1{font:700 30px Georgia,serif}.muted{color:#9aa6b8}button{min-height:44px;margin:12px 0;padding:0 18px;border:0;background:#5cecff;color:#071116;font:700 14px system-ui;cursor:pointer}pre{white-space:pre-wrap;background:#182235;padding:16px;overflow:auto}</style></head><body><main><h1>安全验证</h1><p class="muted">OxygenChallenge v5.1 gate · ${escapeHtml(v5.publicOrigin)}</p><button id="gate-start" hidden>开始风险测试</button><div id="guard"></div><pre id="out">正在启动风险测试…</pre></main><script src="/guard.js" data-sitekey="${escapeHtml(query.data.siteKey)}" data-action="${escapeHtml(query.data.action)}" data-auto="1"></script><script>window.addEventListener('oxygenguard:ready',()=>{const out=document.getElementById('out');const button=document.getElementById('gate-start');out.textContent='风险采集已启动，请点击开始验证。';button.hidden=false;button.addEventListener('click',async()=>{button.hidden=true;try{const r=await window.OxygenGuard.assess({protectedAction:true});out.textContent=JSON.stringify(r,null,2);if(r.challenge&&r.challenge.embedUrl){const frame=document.createElement('iframe');frame.src=r.challenge.embedUrl;frame.style.width='100%';frame.style.height='560px';frame.style.border='0';frame.allow='camera; microphone';document.getElementById('guard').append(frame)}}catch(error){out.textContent=String(error.stack||error)}})},{once:true});</script></body></html>`;
+  });
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}

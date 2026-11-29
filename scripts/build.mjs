@@ -41,6 +41,17 @@ await build({
 });
 
 await build({
+  entryPoints: [resolve(root, "src/widget/guard.ts")],
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: ["chrome110", "firefox110", "safari16"],
+  outfile: resolve(publicDir, "guard.js"),
+  minify: true,
+  sourcemap: true,
+});
+
+await build({
   entryPoints: [resolve(root, "src/widget/frame.ts")],
   bundle: true,
   platform: "browser",
