@@ -32,7 +32,10 @@ function temporaryDirectory(): string {
   return directory;
 }
 
-function makeConfig(v5Overrides: Partial<V5Config> = {}): AppConfig {
+function makeConfig(
+  v5Overrides: Partial<V5Config> = {},
+  appOverrides: Partial<AppConfig> = {},
+): AppConfig {
   const directory = temporaryDirectory();
   const v5: V5Config = {
     databaseFile: join(directory, "v5.sqlite"),
@@ -82,6 +85,7 @@ function makeConfig(v5Overrides: Partial<V5Config> = {}): AppConfig {
       },
     ],
     v5,
+    ...appOverrides,
   };
 }
 
@@ -410,6 +414,26 @@ describe("v5.1 API", () => {
       expect(docs.statusCode).toBe(200);
       expect(docs.body).toContain("v5.1 风险协同 API");
       expect(docs.body).toContain("Content-Digest");
+    } finally {
+      await built.app.close();
+    }
+  });
+
+  it("rate-limits repeated v5 discovery and API traffic", async () => {
+    const built = await buildApp({
+      config: makeConfig({}, { rateLimitMax: 2 }),
+      logger: false,
+    });
+    try {
+      const statuses: number[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const response = await built.app.inject({
+          method: "GET",
+          url: "/v5/meta",
+        });
+        statuses.push(response.statusCode);
+      }
+      expect(statuses).toEqual([200, 200, 429]);
     } finally {
       await built.app.close();
     }

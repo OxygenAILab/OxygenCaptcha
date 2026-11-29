@@ -36,6 +36,8 @@ OpenResty 配置检查通过。Cloudflare Free 的 Universal SSL 只覆盖
 最终 soak 结果：600 秒、58 轮、194 个请求、0 失败；请求延迟 p50 127 ms、
 p95 242 ms、p99 416 ms、max 550 ms。公网 Playwright 桌面与 390×844 移动端
 三题成功态均通过，失败响应为 0。
+
+自动化回归：3 个测试文件、59/59 通过；包含 v5 发现接口的确定性 429 限速验证。
 在边缘节点到位前，不将 v5.1 接入 OxygenAccount、OxygenPay、OxygenMail、
 OxygenDrop、NewAPI、Nothing Platform 或 Prima 系列生产路由。
 
