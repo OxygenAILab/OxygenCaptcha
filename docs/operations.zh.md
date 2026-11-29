@@ -131,6 +131,28 @@ node --import tsx scripts/v5-edge-smoke.ts
 `edgeRequired=false` 只表示允许“完全没有 EdgeContext”的浏览器路径；一旦请求显式带了
 边缘字段，摘要、签名、时间窗、keyId 或 nonce 任一失败都会返回 `409`。
 
+## 生产中央侧上线
+
+不依赖独立边缘节点的 v5.1 中央能力可以通过以下脚本上线到现有
+`oxygenchallenge.service`。脚本会备份 `.env` 与 `dist`，启动失败自动回滚：
+
+```powershell
+python scripts/deploy_v5_production.py
+```
+
+生产初始配置必须保持：
+
+```text
+OXY_V5_ENABLED=true
+OXY_V5_EDGE_REQUIRED=false
+OXY_V5_BAN_ENABLED=false
+OXY_V5_TEST_MODE=false
+OXY_V5_EDGE_KEYS_JSON={}
+```
+
+`/v5/demo` 在 `OXY_V5_TEST_MODE=false` 时返回 404；`/v5/gate` 仍可用于生产风险入口。
+真实边缘节点接入后，再打开 edge required、封禁和 Redis/PostgreSQL 验收。
+
 ## 健康检查
 
 ```bash

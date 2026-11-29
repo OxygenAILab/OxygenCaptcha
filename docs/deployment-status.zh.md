@@ -37,7 +37,25 @@ OpenResty 配置检查通过。Cloudflare Free 的 Universal SSL 只覆盖
 p95 242 ms、p99 416 ms、max 550 ms。公网 Playwright 桌面与 390×844 移动端
 三题成功态均通过，失败响应为 0。
 
-自动化回归：3 个测试文件、59/59 通过；包含 v5 发现接口的确定性 429 限速验证。
+自动化回归：3 个测试文件、60/60 通过；包含 v5 发现接口的确定性 429 限速验证。
+
+## 生产 v5 中央侧上线
+
+2026-11-29 已将不依赖独立边缘节点的 v5.1 中央侧能力部署到现有生产服务：
+
+- `captcha.oxygenai.top/v5/*` 已上线，API 版本 `5.1`
+- `/v5/meta` 返回 `status=active`、`testMode=false`、`banEnabled=false`
+- `/v5/demo` 在生产返回 `404`
+- v1/v2/v4 元信息与健康检查保持 200
+- 无 EdgeContext 的公开 session/assess 返回 challenge，至少三题
+- challenge embed URL 使用公网 `https://captcha.oxygenai.top`
+- 生产 v5 SQLite：`/opt/oxygenchallenge/data/v5.sqlite`，当前 `0644`
+- 生产备份：`/opt/oxygenchallenge/.env.backup-v5-*` 和
+  `/opt/oxygenchallenge/dist.backup-v5-*`
+- `dist` 目录为 `0750`，`server.js` 为 `0640`
+
+本次明确没有启用：EdgeContext 强制、JA4/JA4H、mTLS、生产封禁、Redis/PostgreSQL。
+这些能力要等独立边缘节点和故障演练通过后再开启。
 在边缘节点到位前，不将 v5.1 接入 OxygenAccount、OxygenPay、OxygenMail、
 OxygenDrop、NewAPI、Nothing Platform 或 Prima 系列生产路由。
 

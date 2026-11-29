@@ -547,6 +547,9 @@ export function registerV5Routes(
   );
 
   app.get("/v5/demo", async (_request, reply) => {
+    if (!v5.testMode) {
+      return reply.code(404).send({ error: "NOT_FOUND" });
+    }
     reply
       .type("text/html")
       .header(

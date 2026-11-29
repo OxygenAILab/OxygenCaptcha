@@ -439,6 +439,22 @@ describe("v5.1 API", () => {
     }
   });
 
+  it("does not expose the v5 demo page in production-like mode", async () => {
+    const built = await buildApp({
+      config: makeConfig({ testMode: false }),
+      logger: false,
+    });
+    try {
+      const response = await built.app.inject({
+        method: "GET",
+        url: "/v5/demo",
+      });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      await built.app.close();
+    }
+  });
+
   it("verifies signed edge context and rejects tampering or replay", async () => {
     const built = await buildApp({ config: makeConfig(), logger: false });
     try {
