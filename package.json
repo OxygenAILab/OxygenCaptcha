@@ -1,6 +1,6 @@
 {
   "name": "oxygenchallenge",
-  "version": "26.0.10",
+  "version": "26.0.11",
   "private": true,
   "type": "module",
   "description": "Risk-aware CAPTCHA API and embeddable challenge widget for captcha.oxygenai.top",
@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "python tests/browser_smoke.py",
+    "test:browser:compact": "python tests/compact_layout_smoke.py",
     "test:v5:edge": "node --import tsx scripts/v5-edge-smoke.ts",
     "test:v5:browser": "node tests/v5_browser_smoke.cjs",
     "test:v5:soak": "node --import tsx scripts/v5-soak.ts",

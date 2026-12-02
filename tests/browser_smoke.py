@@ -1141,6 +1141,28 @@ button{{min-height:44px;margin-top:12px}}
     frame.locator("#oc-answer").fill(state["visibleCode"])
     frame.locator("#oc-submit").click()
     frame.locator("#oc-status").wait_for()
+    frame.wait_for_function(
+        "() => document.body.dataset.entryState === 'success'",
+        timeout=2_000,
+    )
+    frame_success_geometry = frame.evaluate(
+        """() => {
+          const entry = document.querySelector('.oc-entry');
+          const bar = document.querySelector('.oc-entry-bar');
+          const brand = document.querySelector('.oc-entry-brand');
+          const rect = (element) => element.getBoundingClientRect();
+          return {
+            entryHeight: rect(entry).height,
+            barHeight: rect(bar).height,
+            brandHeight: rect(brand).height,
+            animationName: getComputedStyle(entry).animationName
+          };
+        }"""
+    )
+    assert abs(frame_success_geometry["entryHeight"] - 96) <= 0.1, frame_success_geometry
+    assert abs(frame_success_geometry["barHeight"] - 72) <= 0.1, frame_success_geometry
+    assert abs(frame_success_geometry["brandHeight"] - 24) <= 0.1, frame_success_geometry
+    assert frame_success_geometry["animationName"] == "none", frame_success_geometry
 
     host.wait_for_function(
         """() => {
@@ -1166,7 +1188,28 @@ button{{min-height:44px;margin-top:12px}}
         "(el) => el.shadowRoot.querySelector('.oc-success-label')?.textContent"
     ) == "验证通过"
     assert widget.evaluate("(el) => el.shadowRoot.querySelector('iframe') === null")
-    assert 90 <= widget.bounding_box()["height"] <= 110
+    success_geometry = widget.evaluate(
+        """(el) => {
+          const root = el.shadowRoot.querySelector('.oc-success');
+          const bar = el.shadowRoot.querySelector('.oc-success-bar');
+          const brand = el.shadowRoot.querySelector('.oc-success-brand');
+          const rect = (element) => element.getBoundingClientRect();
+          return {
+            hostHeight: el.getBoundingClientRect().height,
+            rootHeight: rect(root).height,
+            barHeight: rect(bar).height,
+            brandHeight: rect(brand).height,
+            contentBottom: rect(brand).bottom - rect(root).top,
+            boxSizing: getComputedStyle(bar).boxSizing
+          };
+        }"""
+    )
+    assert abs(success_geometry["hostHeight"] - 96) <= 0.1, success_geometry
+    assert abs(success_geometry["rootHeight"] - 96) <= 0.1, success_geometry
+    assert abs(success_geometry["barHeight"] - 72) <= 0.1, success_geometry
+    assert abs(success_geometry["brandHeight"] - 24) <= 0.1, success_geometry
+    assert abs(success_geometry["contentBottom"] - 96) <= 0.1, success_geometry
+    assert success_geometry["boxSizing"] == "border-box", success_geometry
     host.evaluate(
         """() => {
           const widget = document.querySelector('oxygen-challenge');

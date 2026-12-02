@@ -160,13 +160,14 @@ function inlineWidgetStyle(): string {
     ":host{position:relative;z-index:2147483000;display:block;width:var(--oc-width,400px);max-width:100%;height:96px;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}",
     "iframe{position:absolute;left:0;bottom:0;display:block;width:100%;height:96px;border:0;border-radius:0;background:transparent;overflow:hidden;transition:height 460ms cubic-bezier(.32,.72,0,1),bottom 460ms cubic-bezier(.32,.72,0,1);will-change:height,bottom}",
     "@media(prefers-reduced-motion:reduce){iframe{transition:none}}",
-    ".oc-success{position:absolute;inset:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif}",
-    ".oc-success-bar{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr) 40px;align-items:center;gap:12px;height:72px;padding:0 14px;border:1px solid #cfd8e4;border-radius:4px;background:#fff;box-shadow:0 2px 5px rgba(23,32,51,.08)}",
+    ".oc-success,.oc-success *{box-sizing:border-box}",
+    ".oc-success{position:absolute;inset:0;width:100%;height:96px;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif}",
+    ".oc-success-bar{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr) 40px;align-items:center;gap:12px;width:100%;height:72px;padding:0 14px;border:1px solid #cfd8e4;border-radius:4px;background:#fff;box-shadow:0 2px 5px rgba(23,32,51,.08)}",
     ".oc-success-check{display:grid;place-items:center;width:29px;height:29px;border-radius:4px;background:#168454}",
     ".oc-success-check::after{content:'';width:7px;height:14px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg) translate(-1px,-1px)}",
     ".oc-success-label{color:#12633f;font-size:15px;font-weight:700;line-height:1.3}",
     ".oc-success-mark{display:block;width:30px;height:30px;object-fit:contain;justify-self:end}",
-    ".oc-success-brand{display:flex;align-items:center;justify-content:center;min-height:24px;padding-top:4px;color:#6e7a8c;font-size:11px;font-weight:650;text-align:center}",
+    ".oc-success-brand{display:flex;align-items:center;justify-content:center;height:24px;min-height:24px;padding-top:4px;color:#6e7a8c;font-size:11px;font-weight:650;letter-spacing:.01em;text-align:center}",
     ".oc-error{padding:16px;border:1px solid rgba(127,29,29,.35);border-radius:8px;color:#7f1d1d;background:#fef2f2;font:14px/1.5 system-ui,sans-serif}",
   ].join("");
 }

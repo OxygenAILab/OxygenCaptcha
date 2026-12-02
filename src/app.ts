@@ -98,8 +98,8 @@ const SUPPORTED_API_VERSIONS = [
   API_V2_VERSION,
   API_NEXT_VERSION,
 ] as const;
-const APP_VERSION = "v26.0.10";
-const ASSET_VERSION = "26.0.10";
+const APP_VERSION = "v26.0.11";
+const ASSET_VERSION = "26.0.11";
 
 type ApiVersion = (typeof SUPPORTED_API_VERSIONS)[number];
 

@@ -1,6 +1,6 @@
 # 部署状态
 
-当前版本：`v26.0.10`
+当前版本：`v26.0.11`
 
 ## v5.1 隔离技术验证
 
@@ -178,5 +178,9 @@ Origin CA 证书；当前按 Full 兼容自签名 origin，公网 smoke 已通�
   再写入 v2/v4 `clientContext`；真实 Edge 跨域探针已通过。Nginx 同时对
   `widget.js`、`widget.css`、`frame.js` 强制 `no-store`，避免后续热修复被
   Cloudflare/浏览器 TTL 拖延。
+- 2026-12-03：`v26.0.11` 修复紧凑入口从待验证切换到验证完成时的尺寸跳动。
+  Shadow DOM 完成态补齐 `border-box`，固定主卡 `72px` 与品牌行 `24px`；
+  iframe 内成功态不再重复播放入场缩放，两态外框统一为 `96px`。浏览器回归新增
+  完成前后宿主尺寸、内部行高、溢出和动画名断言。
 
 <!-- GitHub@OxygenAILab | OxygenAILab@StarsailsClover -->

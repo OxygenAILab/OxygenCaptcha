@@ -54,6 +54,10 @@ body.oc-entry-page {
   animation: oc-entry-enter 220ms cubic-bezier(.32, .72, 0, 1) both;
 }
 
+body.oc-entry-page[data-entry-state="success"] .oc-entry {
+  animation: none;
+}
+
 .oc-entry-bar {
   position: relative;
   display: grid;
