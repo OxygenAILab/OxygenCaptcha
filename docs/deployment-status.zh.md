@@ -59,6 +59,19 @@ p95 242 ms、p99 416 ms、max 550 ms。公网 Playwright 桌面与 390×844 移�
 在边缘节点到位前，不将 v5.1 接入 OxygenAccount、OxygenPay、OxygenMail、
 OxygenDrop、NewAPI、Nothing Platform 或 Prima 系列生产路由。
 
+## v26.0.11 生产发布
+
+2026-12-03 已将紧凑卡片尺寸修复部署到 HK 生产服务：
+
+- 发布包 SHA-256：`98602f5c6b4fb6a76f830d5e68aa0cc2331bbddc3b182f2ebcb85220bbb024f5`
+- 上线前备份：`/opt/oxygenchallenge/dist.backup-v26.0.11-20261202T172709Z`
+- `/v1/meta` 返回 `v26.0.11`，v2/v4/v5 元信息与健康检查保持 200
+- 真实 Chrome 完成生产公开 Challenge 后，完成态几何为：
+  host/root `400×96`、主卡 `400×72`、品牌行 `400×24`
+- 完成态主卡计算样式为 `box-sizing: border-box`，内容底部正好落在 `96px`
+- 生产完成态截图：`_devdocs/evidence/production-compact-success-v26.0.11.png`
+- 自动化回归：3 个测试文件 60/60 通过；完整 Playwright 套件通过
+
 ## 已完成
 
 - HK `154.219.110.138` 上已部署 `/opt/oxygenchallenge`。
