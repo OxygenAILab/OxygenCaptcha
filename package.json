@@ -1,6 +1,6 @@
 {
   "name": "oxygenchallenge",
-  "version": "26.0.11",
+  "version": "26.0.12",
   "private": true,
   "type": "module",
   "description": "Risk-aware CAPTCHA API and embeddable challenge widget for captcha.oxygenai.top",
@@ -12,13 +12,17 @@
     "dev": "node --env-file-if-exists=.env --import tsx src/server.ts",
     "build": "node scripts/build.mjs",
     "start": "node --env-file-if-exists=.env dist/server.js",
+    "start:shield": "node --env-file-if-exists=.env.shield dist/shield.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "python tests/browser_smoke.py",
     "test:browser:compact": "python tests/compact_layout_smoke.py",
     "test:v5:edge": "node --import tsx scripts/v5-edge-smoke.ts",
     "test:v5:browser": "node tests/v5_browser_smoke.cjs",
+    "test:v5:shield-acceptance": "node scripts/v5-shield-acceptance.mjs",
     "test:v5:soak": "node --import tsx scripts/v5-soak.ts",
+    "test:shield": "vitest run tests/shield.test.ts",
+    "test:shield:e2e": "node --import tsx scripts/shield-smoke.ts",
     "test:watch": "vitest"
   },
   "dependencies": {

@@ -58,6 +58,23 @@ SVG 只包含正确数字的反色路径，不含 `<text>`，因此：
 - 开放平台 secret 使用 AES-256-GCM 加密落盘；OxygenAccount OIDC 使用 Authorization
   Code + PKCE、HttpOnly 会话和 CSRF 校验。
 
+## v5.1 盾层
+
+- `v5-captcha.oxygenai.top` 只接受经过 Cloudflare 的流量；HK2 公网 IP 直连返回
+  `403`。
+- HK2 为 session、assess 与 clearance 请求注入 Ed25519 签名 EdgeContext，并为所有
+  v5 请求签发绑定 method、path、Host、Origin 和 body 的 ShieldProof。
+- Central 除 `/v5/meta`、`/v5/siteverify` 外拒绝无 ShieldProof 的直连；nonce
+  重放、签名篡改、过期时间戳和未知 key 均 fail-closed。
+- HK2 只保存签名私钥和代理配置，不保存 Challenge、token、incident 或 ban 状态；
+  回源使用受限 `ocshield` key 的 SSH 隧道。
+- Nginx 对 `/shield/meta` 和业务 `/` 同时应用请求体、速率与并发限制；health/ready
+  保持独立供监控使用。
+- 错误 ingress、Host、客户端 IP、JSON 和请求体分别返回 `403/421/400/400/413`；
+  上游不可用返回 `502`，不会降级为无盾直连。
+- HK2 位于 Cloudflare 之后，因此当前不宣称浏览器 JA4、JA4H、HTTP/2 SETTINGS
+  或代理跳 TLS 指纹等同于浏览器原始指纹。
+
 ## 当前不能防住
 
 - 会截图并使用视觉模型的 Agent。

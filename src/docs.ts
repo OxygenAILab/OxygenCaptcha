@@ -401,12 +401,13 @@ function pageV5(origin: string): string {
         <div><code>X-OC-Edge-Nonce</code><span><span class="zh">至少 16 字符，一次性消费</span><span class="en">At least 16 characters, consumed once</span></span></div>
         <div><code>X-OC-Edge-Signature</code><span><span class="zh">Ed25519 签名的 OC-EDGE-V1 canonical envelope</span><span class="en">Ed25519-signed OC-EDGE-V1 canonical envelope</span></span></div>
         <div><code>Content-Digest</code><span><span class="zh">RFC 9530：<code>sha-256=:base64:</code></span><span class="en">RFC 9530: <code>sha-256=:base64:</code></span></span></div>
+        <div><code>X-OC-Shield-*</code><span><span class="zh">HK2 请求级完整性签名，绑定 method、path、Host、Origin 和 body</span><span class="en">HK2 request-integrity signature bound to method, path, Host, Origin, and body</span></span></div>
       </div>
     </section>
     <section class="doc-callout">
-      <strong><span class="zh">当前状态：隔离技术验证</span><span class="en">Current status: isolated technical validation</span></strong>
-      <p><span class="zh">v5.1 尚未接入生产消费者，也未启用生产封禁。独立边缘节点接入后，先验证真实 JA4、JA4H、HTTP/2 与 Header 顺序样本，再进入灰度。</span><span class="en">v5.1 is not connected to production consumers or production bans. After the independent edge node arrives, validate real JA4, JA4H, HTTP/2, and header-order samples before canary rollout.</span></p>
-      <p class="doc-origin"><span class="zh">隔离源站</span><span class="en">Isolated origin</span>: <code>${base}</code></p>
+      <strong><span class="zh">当前状态：full-protection MVP</span><span class="en">Current status: full-protection MVP</span></strong>
+      <p><span class="zh">公开 v5.1 请求经过 Cloudflare-only HK2 挡刀层、请求级 ShieldProof、签名 EdgeContext 和受限 SSH 回源。HK2 位于 Cloudflare 之后，因此当前不把代理跳 TLS/H2 样本伪称为浏览器 JA4/JA4H；生产封禁和消费者逐站灰度仍保持关闭。</span><span class="en">Public v5.1 traffic passes through the Cloudflare-only HK2 shield, request-level ShieldProof, signed EdgeContext, and a restricted SSH origin path. Because HK2 sits behind Cloudflare, proxy-hop TLS/H2 data is not misrepresented as browser JA4/JA4H. Production bans and per-consumer canaries remain disabled.</span></p>
+      <p class="doc-origin"><span class="zh">中央源站</span><span class="en">Central origin</span>: <code>${base}</code></p>
     </section>`;
 }
 

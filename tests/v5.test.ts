@@ -53,6 +53,7 @@ function makeConfig(
       },
     },
     edgeRequired: true,
+    shieldRequired: false,
     banEnabled: true,
     banLadderSeconds: [5, 10, 30],
     testMode: true,

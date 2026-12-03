@@ -132,6 +132,7 @@ def main() -> None:
         f"OXY_V5_CLEARANCE_SECRET={state['clearanceSecret']}",
         "OXY_V5_TEST_MODE=true",
         "OXY_V5_EDGE_REQUIRED=false",
+        "OXY_V5_SHIELD_REQUIRED=false",
         f"OXY_V5_EDGE_KEYS_JSON={json.dumps(edge_keys, separators=(',', ':'))}",
         "OXY_V5_BAN_ENABLED=true",
         "OXY_V5_OBSERVE_THRESHOLD=20",

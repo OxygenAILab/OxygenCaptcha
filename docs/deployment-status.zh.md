@@ -1,31 +1,30 @@
 # 部署状态
 
-当前版本：`v26.0.11`
+当前版本：`v26.0.12`
 
-## v5.1 隔离技术验证
+## v5.1 full-protection MVP
 
-截至 2026-11-29，v5.1 仅部署在 HK 隔离环境，未接入任何生产消费者：
+截至 2026-12-03，v5.1 已通过 HK2 挡刀层上线；旧生产消费者仍需逐站灰度：
 
 | 项目 | 状态 |
 |---|---|
 | 代码分支 | `codex/v5.1-edge-test` |
-| 测试 API 版本 | `5.1` / `26.0.11-v5.1-draft.1` |
+| 测试 API 版本 | `5.1` / `26.0.12-v5.1-shield.1` |
 | 隔离目录 | `/opt/oxygenchallenge-v5-test` |
 | systemd | `oxygenchallenge-v5-test.service` |
 | 监听 | `127.0.0.1:8795` |
 | 健康检查 | `/healthz` 返回 200，`/v5/meta` 返回 `apiVersion=5.1` |
 | 持久层 | SQLite 隔离文件；真实边缘接入前未迁移 PostgreSQL/Redis |
-| 生产服务 | `oxygenchallenge.service:8791` 未重启、未修改 |
-| 公网测试入口 | `https://v5-captcha.oxygenai.top` 已由 Cloudflare 代理并返回健康 |
-| 真实边缘 | 未接入；JA4/JA4H/HTTP2/Header 顺序仅有 fake-edge 签名验证 |
+| 生产服务 | `oxygenchallenge.service:8791` 已升级到 `v26.0.12`，v5 路由要求 ShieldProof |
+| 公网测试入口 | `https://v5-captcha.oxygenai.top` → Cloudflare → HK2 → 受限 SSH → HK 中央 |
+| 真实边缘 | HK2 `edge-hk2-01` 已接入；当前采集源 IP、国家、请求完整性和心跳，不声称浏览器 JA4/JA4H |
 
 边缘签名烟测已通过：合法签名返回 `201`；nonce 重放、sourceIp 篡改、
 `Content-Digest` 不匹配、超过 30 秒时间窗和未知 keyId 均返回 `409`。
-请求显式携带 EdgeContext 时，即使测试环境设置 `OXY_V5_EDGE_REQUIRED=false`，
-无效签名也不会被降级放行。
+生产 full-protection 模式设置 `OXY_V5_EDGE_REQUIRED=true` 和
+`OXY_V5_SHIELD_REQUIRED=true`；除 meta/siteverify 外的 v5 直连均被拒绝。
 
-源站 vhost 已准备 `v5-captcha.oxygenai.top`，独立反向代理到 `127.0.0.1:8795`，
-OpenResty 配置检查通过。Cloudflare Free 的 Universal SSL 只覆盖
+HK 源站 vhost 和 HK2 挡刀 vhost 均已配置。Cloudflare Free 的 Universal SSL 只覆盖
 `*.oxygenai.top`，因此二级 `v5.captcha.oxygenai.top` 不能作为可用的公网测试
 入口；已创建一级 `v5-captcha.oxygenai.top` 的 Proxied A 记录，并验证公网
 `/healthz`、`/v5/meta`、`/v5/gate`、`/docs/v5`、`/openapi.v5.1.json` 和 `/guard.js`
@@ -33,11 +32,11 @@ OpenResty 配置检查通过。Cloudflare Free 的 Universal SSL 只覆盖
 重试已通过，网页控制台与页面错误为 0；仅过滤 Cloudflare 自动注入统计脚本被 CSP 拦截的
 外部噪声。
 
-最终 soak 结果：600 秒、58 轮、194 个请求、0 失败；请求延迟 p50 127 ms、
-p95 242 ms、p99 416 ms、max 550 ms。公网 Playwright 桌面与 390×844 移动端
+最终 soak 结果：600 秒、46 轮、138 个请求、0 失败；请求延迟 p50 1006 ms、
+p95 1730 ms、p99 2489 ms、max 2587 ms。公网 Playwright 桌面与 390×844 移动端
 三题成功态均通过，失败响应为 0。
 
-自动化回归：3 个测试文件、60/60 通过；包含 v5 发现接口的确定性 429 限速验证。
+自动化回归：4 个测试文件、64/64 通过；包含 v5 发现接口的确定性 429 限速验证。
 
 ## 生产 v5 中央侧上线
 
@@ -71,6 +70,36 @@ OxygenDrop、NewAPI、Nothing Platform 或 Prima 系列生产路由。
 - 完成态主卡计算样式为 `box-sizing: border-box`，内容底部正好落在 `96px`
 - 生产完成态截图：`_devdocs/evidence/production-compact-success-v26.0.11.png`
 - 自动化回归：3 个测试文件 60/60 通过；完整 Playwright 套件通过
+
+## v26.0.12 full-protection MVP
+
+2026-12-03 完成并上线 HK2 无状态挡刀层：
+
+- `v5-captcha.oxygenai.top` Cloudflare Proxied A 记录切换到 HK2 `23.148.28.250`
+- HK2 只接受 Cloudflare IPv4/IPv6；直接访问公网 IP 返回 `403`
+- HK2 Nginx 对 `/shield/meta` 与业务 `/` 同时启用请求体、速率和并发限制；
+  公网突发 `36×200 / 44×429`，HK2 本机 `/shield/meta` 突发 `20×200 / 100×429`
+- `oxygenchallenge-shield.service` 在 `127.0.0.1:8797` 签发 EdgeContext 与 ShieldProof
+- `oxygenchallenge-shield-tunnel.service` 使用受限 `ocshield` key，只允许转发到
+  HK `127.0.0.1:8795`
+- HK2 `/shield/ready` 仅在最近签名心跳成功时返回 `200`
+- 生产中央 `captcha.oxygenai.top/v5/meta` 返回：
+  `version=26.0.12-v5.1-shield.1`、`edgeRequired=true`、`shieldRequired=true`
+- 绕过 HK2 直接请求 `captcha.oxygenai.top/v5/gate` 返回 `401 SHIELD_PROOF_REQUIRED`
+- `/v5/siteverify` 保持服务端可用；无效 secret 仍返回 `{"verified":false}`
+- 公网 Playwright Chromium 桌面 `1280×900` 与移动端 `390×844` 三题成功态通过；
+  console/page error 和失败响应均为 0
+- 公网故障输入：非法 JSON `400 INVALID_JSON_BODY`，错误 ingress `403`，
+  缺失客户端 IP `400`，Host 不允许 `421`，超限请求体 `413`，上游不可用 `502`
+- 单元/API 回归：4 个测试文件、64/64 通过
+- 最终 10 分钟公网 soak：600 秒、46 轮、138 请求、0 失败；p50 1006 ms、
+  p95 1730 ms、p99 2489 ms、max 2587 ms
+- 证据：`_devdocs/evidence/v5.1/v5.1-hk2-shield-flow-1280x900.png`
+  、`_devdocs/evidence/v5.1/v5.1-hk2-shield-flow-390x844.png` 与
+  `_devdocs/evidence/v5.1/v5.1-hk2-shield-acceptance.json`
+
+当前残留：生产 ban 阶梯仍关闭；HK2 单机不承诺带宽型 DDoS 容量；浏览器 JA4/JA4H、
+HTTP/2 SETTINGS 和 Redis/PostgreSQL 多节点故障演练尚未启用。
 
 ## 已完成
 

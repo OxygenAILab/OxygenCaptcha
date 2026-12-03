@@ -27,6 +27,7 @@
 | `OXY_V5_CLEARANCE_SECRET` | v5.1 生产 | - | 至少 32 字节，签 clearance token |
 | `OXY_V5_EDGE_KEYS_JSON` | v5.1 边缘 | JSON | `keyId -> {nodeId, publicKey, status}` registry |
 | `OXY_V5_EDGE_REQUIRED` | v5.1 | `false`（隔离测试）/`true`（边缘验收） | 缺少 EdgeContext 时是否拒绝；显式提交无效边缘签名始终 fail-closed |
+| `OXY_V5_SHIELD_REQUIRED` | v5.1 full protection | `true` | 要求除 meta/siteverify 外的 v5 请求携带有效请求级 ShieldProof |
 | `OXY_V5_BAN_ENABLED` | v5.1 | `false`（灰度前） | 是否允许阶梯封禁 |
 | `OXY_V5_BAN_LADDER_SECONDS` | v5.1 | `1800,3600,21600,...,315360000` | 30 分钟到 3650 天阶梯 |
 | `OXY_V5_TEST_MODE` | v5.1 隔离 | `true` | 固定测试题型；生产必须关闭 |
@@ -131,6 +132,42 @@ node --import tsx scripts/v5-edge-smoke.ts
 `edgeRequired=false` 只表示允许“完全没有 EdgeContext”的浏览器路径；一旦请求显式带了
 边缘字段，摘要、签名、时间窗、keyId 或 nonce 任一失败都会返回 `409`。
 
+## HK2 无状态挡刀层
+
+- 公网：`23.148.28.250`，Cloudflare Proxied A 记录 `v5-captcha.oxygenai.top`。
+- Nginx 只允许 Cloudflare IPv4/IPv6 和本机健康检查访问，直连公网 IP 返回 403。
+- Nginx 限制请求体、速率和并发，并覆盖可信客户端 IP/国家/协议 Header。
+- `oxygenchallenge-shield.service` 运行在 `127.0.0.1:8797`，签发 EdgeContext 和
+  ShieldProof，不保存 Challenge/Token/Ban 状态。
+- `oxygenchallenge-shield-tunnel.service` 使用受限 `ocshield` key，只允许转发到
+  HK 的 `127.0.0.1:8795`，不使用 HK root 私钥。
+- `/shield/healthz` 检查进程，`/shield/ready` 检查最近签名心跳。
+
+```powershell
+python tests/v5_public_shield_smoke.py
+npm run test:v5:shield-acceptance
+```
+
+`test:v5:shield-acceptance` 会验证公网 health/readiness、无盾直连拒绝、HK2 公网 IP
+拒绝、非法 JSON、404 透传和 80 请求突发限速，并把结构化结果写入
+`_devdocs/evidence/v5.1/v5.1-hk2-shield-acceptance.json`。
+
+本地盾层故障回归覆盖错误 ingress、缺失客户端 IP、错误 Host、非法 JSON、超限请求体
+和上游不可用：
+
+```powershell
+npm run build
+npm run test:shield:e2e
+```
+
+公网 10 分钟 soak：
+
+```powershell
+$env:OXY_V5_SOAK_SECONDS = "600"
+$env:OXY_V5_SOAK_INTERVAL_MS = "10000"
+python scripts/v5_shield_soak.py
+```
+
 ## 生产中央侧上线
 
 不依赖独立边缘节点的 v5.1 中央能力可以通过以下脚本上线到现有
@@ -145,6 +182,7 @@ python scripts/deploy_v5_production.py
 ```text
 OXY_V5_ENABLED=true
 OXY_V5_EDGE_REQUIRED=false
+OXY_V5_SHIELD_REQUIRED=false
 OXY_V5_BAN_ENABLED=false
 OXY_V5_TEST_MODE=false
 OXY_V5_EDGE_KEYS_JSON={}
@@ -152,6 +190,17 @@ OXY_V5_EDGE_KEYS_JSON={}
 
 `/v5/demo` 在 `OXY_V5_TEST_MODE=false` 时返回 404；`/v5/gate` 仍可用于生产风险入口。
 真实边缘节点接入后，再打开 edge required、封禁和 Redis/PostgreSQL 验收。
+
+HK2 full-protection 灰度后的生产配置为：
+
+```text
+OXY_V5_ENABLED=true
+OXY_V5_EDGE_REQUIRED=true
+OXY_V5_SHIELD_REQUIRED=true
+OXY_V5_BAN_ENABLED=false
+OXY_V5_TEST_MODE=false
+OXY_V5_EDGE_KEYS_JSON={"edge-hk2-01":{...active public key...}}
+```
 
 ## 健康检查
 

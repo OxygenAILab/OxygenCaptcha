@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily refresh of Cloudflare ingress ranges
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

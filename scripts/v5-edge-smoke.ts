@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { signEdgeContext, type EdgeContext } from "../src/v5/edge.js";
+import {
+  shieldProofHeaders,
+  signShieldProof,
+} from "../src/v5/shield-proof.js";
 
 const base = (
   process.env.OXY_V5_BASE ?? "https://v5-captcha.oxygenai.top"
@@ -12,6 +16,8 @@ if (!privateKeyPath) {
   throw new Error("OXY_V5_EDGE_PRIVATE_KEY is required");
 }
 const privateKey = readFileSync(privateKeyPath, "utf8");
+const host = new URL(base).host;
+const origin = process.env.OXY_V5_ORIGIN ?? "https://v5-captcha.oxygenai.top";
 
 function sha256Digest(value: string): string {
   return `sha-256=:${createHash("sha256").update(value).digest("base64")}:`;
@@ -64,10 +70,27 @@ function edgeContext(input: {
 }
 
 function headersFor(
+  path: string,
   edge: EdgeContext,
   body: string,
   digest = sha256Digest(body),
 ): Record<string, string> {
+  const observedAt = new Date();
+  const proof = signShieldProof(
+    {
+      keyId: edge.keyId,
+      timestamp: observedAt.toISOString(),
+      nonce: randomBytes(18).toString("base64url"),
+    },
+    {
+      method: "POST",
+      path,
+      host,
+      origin,
+      body: Buffer.from(body),
+    },
+    privateKey,
+  );
   return {
     "Content-Type": "application/json",
     "X-Oxygen-Challenge-API-Version": "5.1",
@@ -76,7 +99,8 @@ function headersFor(
     "X-OC-Edge-Nonce": edge.nonce,
     "X-OC-Edge-Signature": edge.signature ?? "",
     "Content-Digest": digest,
-    Origin: "https://v5-captcha.oxygenai.top",
+    Origin: origin,
+    ...shieldProofHeaders(proof),
   };
 }
 
@@ -130,17 +154,21 @@ const heartbeatBody = JSON.stringify({
 const heartbeat = await request(
   "/v5/edge/heartbeat",
   heartbeatBody,
-  headersFor(heartbeatEdge, heartbeatBody),
+  headersFor("/v5/edge/heartbeat", heartbeatEdge, heartbeatBody),
 );
 results.push({ case: "heartbeat", ...heartbeat });
 
 const sessionEdge = edgeContext();
 const validBody = sessionBody(sessionEdge);
-const validHeaders = headersFor(sessionEdge, validBody);
+const validHeaders = headersFor("/v5/sessions", sessionEdge, validBody);
 const valid = await request("/v5/sessions", validBody, validHeaders);
 results.push({ case: "valid-signature", ...valid });
 
-const replay = await request("/v5/sessions", validBody, validHeaders);
+const replay = await request(
+  "/v5/sessions",
+  validBody,
+  headersFor("/v5/sessions", sessionEdge, validBody),
+);
 results.push({ case: "nonce-replay", ...replay });
 
 const tamperedEdge = { ...sessionEdge, sourceIp: "198.51.100.20" };
@@ -148,7 +176,7 @@ const tamperedBody = sessionBody(tamperedEdge);
 const tampered = await request(
   "/v5/sessions",
   tamperedBody,
-  headersFor(sessionEdge, tamperedBody),
+  headersFor("/v5/sessions", sessionEdge, tamperedBody),
 );
 results.push({ case: "source-ip-tamper", ...tampered });
 
@@ -157,7 +185,12 @@ const digestBody = sessionBody(digestEdge);
 const digestMismatch = await request(
   "/v5/sessions",
   digestBody,
-  headersFor(digestEdge, digestBody, sha256Digest(`${digestBody} `)),
+  headersFor(
+    "/v5/sessions",
+    digestEdge,
+    digestBody,
+    sha256Digest(`${digestBody} `),
+  ),
 );
 results.push({ case: "content-digest-mismatch", ...digestMismatch });
 
@@ -166,7 +199,7 @@ const staleBody = sessionBody(staleEdge);
 const stale = await request(
   "/v5/sessions",
   staleBody,
-  headersFor(staleEdge, staleBody),
+  headersFor("/v5/sessions", staleEdge, staleBody),
 );
 results.push({ case: "stale-timestamp", ...stale });
 
@@ -175,7 +208,7 @@ const unknownBody = sessionBody(unknownEdge);
 const unknown = await request(
   "/v5/sessions",
   unknownBody,
-  headersFor(unknownEdge, unknownBody),
+  headersFor("/v5/sessions", unknownEdge, unknownBody),
 );
 results.push({ case: "unknown-key", ...unknown });
 

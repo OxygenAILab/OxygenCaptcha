@@ -9,6 +9,10 @@ import {
 import type { AppConfig, ChallengeEvidence } from "../types.js";
 import type { EdgeContext } from "./edge.js";
 import type { V5Service } from "./service.js";
+import {
+  shieldRequestHost,
+  verifyShieldProof,
+} from "./shield-proof.js";
 import type { V5Store } from "./store.js";
 
 const optionalNumber = z.number().finite().optional();
@@ -239,6 +243,54 @@ async function apiVersionRequired(
   }
 }
 
+function shieldExempt(request: FastifyRequest): boolean {
+  const pathname = request.url.split("?")[0];
+  return (
+    pathname === "/v5/meta" ||
+    (request.method === "POST" && pathname === "/v5/siteverify")
+  );
+}
+
+async function shieldRequired(
+  config: AppConfig,
+  store: V5Store,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  const v5 = config.v5;
+  if (!v5?.shieldRequired || shieldExempt(request)) {
+    return;
+  }
+  const verification = verifyShieldProof(
+    v5,
+    store,
+    request.headers,
+    {
+      method: request.method,
+      path: request.url,
+      host: shieldRequestHost(request.headers),
+      origin: Array.isArray(request.headers.origin)
+        ? request.headers.origin[0]
+        : request.headers.origin,
+      body: request.rawBody,
+    },
+  );
+  if (verification.status === "verified") {
+    return;
+  }
+  await reply
+    .code(
+      verification.status === "stale" ||
+        verification.reason === "SHIELD_NONCE_REPLAYED"
+        ? 409
+        : 401,
+    )
+    .send({
+      error: verification.reason ?? "SHIELD_PROOF_REQUIRED",
+      shieldVerification: verification,
+    });
+}
+
 function validationError(reply: FastifyReply, error: z.ZodError) {
   return reply.code(400).send({
     error: "INVALID_REQUEST",
@@ -282,19 +334,6 @@ function requireAction(site: ReturnType<typeof siteFor>, action: string): void {
   }
 }
 
-export function requestPublicOrigin(request: FastifyRequest): string | undefined {
-  const forwardedHost = request.headers["x-forwarded-host"];
-  const hostHeader = forwardedHost ?? request.headers.host;
-  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
-  if (!host) {
-    return undefined;
-  }
-  const forwardedProto = request.headers["x-forwarded-proto"];
-  const protoHeader = forwardedProto ?? request.protocol;
-  const proto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
-  return `${proto || "http"}://${host.split(",")[0]?.trim()}`;
-}
-
 export function registerV5Routes(
   app: FastifyInstance,
   config: AppConfig,
@@ -305,20 +344,35 @@ export function registerV5Routes(
   if (!v5) {
     return;
   }
+  const apiAndShield = [
+    apiVersionRequired,
+    (request: FastifyRequest, reply: FastifyReply) =>
+      shieldRequired(config, store, request, reply),
+  ];
+  const shieldOnly = [
+    (request: FastifyRequest, reply: FastifyReply) =>
+      shieldRequired(config, store, request, reply),
+  ];
 
   app.get("/v5/meta", async () => ({
     name: "OxygenChallenge",
-    version: "26.0.11-v5.1-draft.1",
+    version: "26.0.12-v5.1-shield.1",
     apiVersion: "5.1",
     apiMajor: 5,
     apiMinor: 1,
     policyVersion: v5.policyVersion,
-    modelVersion: "heuristic-2026-11-29.1",
-    schemaVersion: "5.1.0-draft.1",
+    modelVersion: "heuristic-2026-12-03.1",
+    schemaVersion: "5.1.0-shield.1",
     banLadderVersion: "2026-11-29.1",
     challengeFloor: v5.minChallengeSteps,
     edgeSupported: true,
-    edgeAlgorithms: ["ja4", "ja4h", "http2", "header-order", "tls"],
+    edgeRequired: v5.edgeRequired,
+    shieldRequired: v5.shieldRequired,
+    edgeNodes: service.edgeStatus(),
+    edgeAlgorithms: v5.shieldRequired
+      ? ["request-integrity", "source-ip", "country", "ua-shape"]
+      : ["ja4", "ja4h", "http2", "header-order", "tls"],
+    edgeProfile: v5.shieldRequired ? "hk2-request-shield" : "full-edge",
     status: v5.testMode ? "test" : "active",
     testMode: v5.testMode,
     banEnabled: v5.banEnabled,
@@ -326,7 +380,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/sessions",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const parsed = createSessionSchema.safeParse(request.body);
       if (!parsed.success) return validationError(reply, parsed.error);
@@ -359,7 +413,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/telemetry",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const parsed = telemetrySchema.safeParse(request.body);
       if (!parsed.success) return validationError(reply, parsed.error);
@@ -379,7 +433,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/assess",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const parsed = assessSchema.safeParse(request.body);
       if (!parsed.success) return validationError(reply, parsed.error);
@@ -403,7 +457,7 @@ export function registerV5Routes(
           edge: parsed.data.edge as EdgeContext | undefined,
           headers: request.headers,
           rawBody: request.rawBody,
-          publicOrigin: requestPublicOrigin(request),
+          publicOrigin: v5.publicOrigin,
           ip: request.ip,
         });
       } catch (error) {
@@ -414,7 +468,7 @@ export function registerV5Routes(
 
   app.get(
     "/v5/challenges/:challengeId",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const params = z
         .object({ challengeId: z.string().min(8).max(128) })
@@ -422,7 +476,7 @@ export function registerV5Routes(
       if (!params.success) return validationError(reply, params.error);
       const challenge = service.challenge(
         params.data.challengeId,
-        requestPublicOrigin(request),
+        v5.publicOrigin,
       );
       return challenge
         ? challenge
@@ -432,7 +486,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/challenges/:challengeId/verify",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const params = z
         .object({ challengeId: z.string().min(8).max(128) })
@@ -445,7 +499,7 @@ export function registerV5Routes(
           params.data.challengeId,
           parsed.data as ChallengeEvidence,
           request.headers,
-          requestPublicOrigin(request),
+          v5.publicOrigin,
         );
       } catch (error) {
         return serviceError(reply, error);
@@ -455,7 +509,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/clearance/check",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const parsed = clearanceSchema.safeParse(request.body);
       if (!parsed.success) return validationError(reply, parsed.error);
@@ -492,7 +546,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/edge/heartbeat",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const parsed = heartbeatSchema.safeParse(request.body);
       if (!parsed.success) return validationError(reply, parsed.error);
@@ -513,7 +567,7 @@ export function registerV5Routes(
 
   app.get(
     "/v5/incidents/:incidentId",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const params = z
         .object({ incidentId: z.string().min(8).max(128) })
@@ -528,7 +582,7 @@ export function registerV5Routes(
 
   app.post(
     "/v5/appeals",
-    { preHandler: apiVersionRequired },
+    { preHandler: apiAndShield },
     async (request, reply) => {
       const parsed = appealSchema.safeParse(request.body);
       if (!parsed.success) return validationError(reply, parsed.error);
@@ -546,7 +600,7 @@ export function registerV5Routes(
     },
   );
 
-  app.get("/v5/demo", async (_request, reply) => {
+  app.get("/v5/demo", { preHandler: shieldOnly }, async (_request, reply) => {
     if (!v5.testMode) {
       return reply.code(404).send({ error: "NOT_FOUND" });
     }
@@ -568,7 +622,7 @@ document.getElementById('start').addEventListener('click',async()=>{
 </script></body></html>`;
   });
 
-  app.get("/v5/gate", async (request, reply) => {
+  app.get("/v5/gate", { preHandler: shieldOnly }, async (request, reply) => {
     const query = z
       .object({
         siteKey: z.string().min(3).max(128),

@@ -1,0 +1,20 @@
+[Unit]
+Description=OxygenChallenge HK2 to HK restricted SSH tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=oxygenchallenge-shield
+Group=oxygenchallenge-shield
+ExecStart=/usr/bin/ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/oxygenchallenge-shield/known_hosts -o IdentitiesOnly=yes -i /etc/oxygenchallenge-shield/tunnel_ed25519 -L 127.0.0.1:18795:127.0.0.1:8795 ocshield@154.219.110.138
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/oxygenchallenge-shield
+
+[Install]
+WantedBy=multi-user.target

@@ -123,12 +123,32 @@ function parseV5EdgeKeys(value: string | undefined): Record<string, V5EdgeKey> {
     if (typeof candidate.nodeId !== "string" || typeof candidate.publicKey !== "string") {
       throw new Error(`Invalid v5 edge key nodeId/publicKey: ${keyId}`);
     }
+    if (
+      candidate.status !== undefined &&
+      candidate.status !== "active" &&
+      candidate.status !== "retired"
+    ) {
+      throw new Error(`Invalid v5 edge key status: ${keyId}`);
+    }
+    for (const dateField of ["notBefore", "notAfter"] as const) {
+      if (
+        candidate[dateField] !== undefined &&
+        (typeof candidate[dateField] !== "string" ||
+          !Number.isFinite(Date.parse(candidate[dateField])))
+      ) {
+        throw new Error(`Invalid v5 edge key ${dateField}: ${keyId}`);
+      }
+    }
     keys[keyId] = {
       nodeId: candidate.nodeId,
       publicKey: candidate.publicKey,
-      ...(candidate.status === "active" || candidate.status === "retired"
-        ? { status: candidate.status }
-        : { status: "active" }),
+      status: candidate.status ?? "active",
+      ...(typeof candidate.notBefore === "string"
+        ? { notBefore: candidate.notBefore }
+        : {}),
+      ...(typeof candidate.notAfter === "string"
+        ? { notAfter: candidate.notAfter }
+        : {}),
     };
   }
   return keys;
@@ -216,12 +236,21 @@ function v5Config(
   const testChallengeTypes = parseTestChallengeTypes(
     env.OXY_V5_TEST_CHALLENGE_TYPES,
   );
+  const edgeKeys = parseV5EdgeKeys(env.OXY_V5_EDGE_KEYS_JSON);
+  const edgeRequired = booleanFromEnv(env.OXY_V5_EDGE_REQUIRED);
+  const shieldRequired = booleanFromEnv(env.OXY_V5_SHIELD_REQUIRED);
+  if (shieldRequired && !edgeRequired) {
+    throw new Error("OXY_V5_SHIELD_REQUIRED requires OXY_V5_EDGE_REQUIRED=true");
+  }
+  if (shieldRequired && Object.keys(edgeKeys).length === 0) {
+    throw new Error("OXY_V5_SHIELD_REQUIRED requires at least one registered edge key");
+  }
   return {
     databaseFile:
       env.OXY_V5_DATABASE_FILE?.trim() ||
       platformDataFile.replace(/platform\.json$/i, "v5.sqlite"),
     publicOrigin: (env.OXY_V5_PUBLIC_ORIGIN?.trim() || publicOrigin).replace(/\/$/, ""),
-    policyVersion: env.OXY_V5_POLICY_VERSION?.trim() || "2026-11-29.1",
+    policyVersion: env.OXY_V5_POLICY_VERSION?.trim() || "2026-12-03.1",
     sessionTtlSeconds: integerFromEnv(
       env.OXY_V5_SESSION_TTL_SECONDS,
       900,
@@ -241,8 +270,9 @@ function v5Config(
       5,
       300,
     ),
-    edgeKeys: parseV5EdgeKeys(env.OXY_V5_EDGE_KEYS_JSON),
-    edgeRequired: booleanFromEnv(env.OXY_V5_EDGE_REQUIRED),
+    edgeKeys,
+    edgeRequired,
+    shieldRequired,
     banEnabled: booleanFromEnv(env.OXY_V5_BAN_ENABLED),
     banLadderSeconds: parseBanLadder(env.OXY_V5_BAN_LADDER_SECONDS),
     testMode: booleanFromEnv(env.OXY_V5_TEST_MODE),

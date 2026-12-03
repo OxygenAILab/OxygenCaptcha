@@ -53,7 +53,7 @@ import type {
 import { MAX_DWELL_MS } from "./types.js";
 import { officialSiteHtml } from "./web.js";
 import { verifyTurnstile } from "./turnstile.js";
-import { registerV5Routes, requestPublicOrigin } from "./v5/routes.js";
+import { registerV5Routes } from "./v5/routes.js";
 import { V5Service } from "./v5/service.js";
 import { V5Store } from "./v5/store.js";
 
@@ -98,8 +98,8 @@ const SUPPORTED_API_VERSIONS = [
   API_V2_VERSION,
   API_NEXT_VERSION,
 ] as const;
-const APP_VERSION = "v26.0.11";
-const ASSET_VERSION = "26.0.11";
+const APP_VERSION = "v26.0.12";
+const ASSET_VERSION = "26.0.12";
 
 type ApiVersion = (typeof SUPPORTED_API_VERSIONS)[number];
 
@@ -1864,7 +1864,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
         state.id,
         evidence,
         request.headers,
-        requestPublicOrigin(request),
+        config.v5?.publicOrigin,
       );
       if ("stepPassed" in v5Result && v5Result.stepPassed) {
         return reply.send({

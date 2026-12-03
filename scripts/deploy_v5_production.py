@@ -27,6 +27,7 @@ V5_KEYS = {
     "OXY_V5_CLEARANCE_SECRET",
     "OXY_V5_EDGE_KEYS_JSON",
     "OXY_V5_EDGE_REQUIRED",
+    "OXY_V5_SHIELD_REQUIRED",
     "OXY_V5_BAN_ENABLED",
     "OXY_V5_TEST_MODE",
     "OXY_V5_TEST_CHALLENGE_TYPES",
@@ -60,6 +61,11 @@ def archive_project() -> io.BytesIO:
 
 
 def merged_env(existing: str, state: dict[str, str]) -> str:
+    existing_values = {
+        line.split("=", 1)[0].strip(): line.split("=", 1)[1]
+        for line in existing.splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
     values = {
         "OXY_V5_ENABLED": "true",
         "OXY_V5_PUBLIC_ORIGIN": state["origin"],
@@ -67,6 +73,7 @@ def merged_env(existing: str, state: dict[str, str]) -> str:
         "OXY_V5_CLEARANCE_SECRET": state["clearanceSecret"],
         "OXY_V5_EDGE_KEYS_JSON": "{}",
         "OXY_V5_EDGE_REQUIRED": "false",
+        "OXY_V5_SHIELD_REQUIRED": "false",
         "OXY_V5_BAN_ENABLED": "false",
         "OXY_V5_TEST_MODE": "false",
         "OXY_V5_TEST_CHALLENGE_TYPES": "",
@@ -77,6 +84,15 @@ def merged_env(existing: str, state: dict[str, str]) -> str:
         "OXY_V5_MIN_CHALLENGE_STEPS": "3",
         "OXY_V5_MAX_CHALLENGE_STEPS": "8",
     }
+    # A code deployment must not silently weaken or reset an accepted shield rollout.
+    for key in (
+        "OXY_V5_EDGE_KEYS_JSON",
+        "OXY_V5_EDGE_REQUIRED",
+        "OXY_V5_SHIELD_REQUIRED",
+        "OXY_V5_BAN_ENABLED",
+    ):
+        if key in existing_values:
+            values[key] = existing_values[key]
     lines = []
     seen: set[str] = set()
     for line in existing.splitlines():

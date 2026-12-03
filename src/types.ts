@@ -30,6 +30,8 @@ export type V5EdgeKey = {
   nodeId: string;
   publicKey: string;
   status?: "active" | "retired";
+  notBefore?: string;
+  notAfter?: string;
 };
 
 export type V5Config = {
@@ -42,6 +44,7 @@ export type V5Config = {
   edgeMaxSkewSeconds: number;
   edgeKeys: Record<string, V5EdgeKey>;
   edgeRequired: boolean;
+  shieldRequired: boolean;
   banEnabled: boolean;
   banLadderSeconds: number[];
   testMode: boolean;

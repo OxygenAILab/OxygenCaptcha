@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Cloudflare ingress ranges for OxygenChallenge HK2 shield
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/refresh-cloudflare-ips

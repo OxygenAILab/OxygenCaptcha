@@ -1,0 +1,25 @@
+[Unit]
+Description=OxygenChallenge v5.1 HK2 Stateless Shield
+After=network-online.target oxygenchallenge-shield-tunnel.service
+Wants=network-online.target oxygenchallenge-shield-tunnel.service
+
+[Service]
+Type=simple
+User=oxygenchallenge-shield
+Group=oxygenchallenge-shield
+WorkingDirectory=/opt/oxygenchallenge-shield
+EnvironmentFile=/opt/oxygenchallenge-shield/.env
+ExecStart=/opt/oxygenchallenge-shield/runtime/bin/node /opt/oxygenchallenge-shield/dist/shield.js
+Restart=on-failure
+RestartSec=3
+MemoryMax=256M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/oxygenchallenge-shield
+ReadWritePaths=/opt/oxygenchallenge-shield
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -109,7 +109,7 @@ export function edgeSignatureInput(edge: EdgeContext): string {
   ].join("\n");
 }
 
-function publicKeyFromConfig(value: string) {
+export function publicKeyFromConfig(value: string) {
   if (value.includes("BEGIN PUBLIC KEY")) {
     return createPublicKey(value);
   }
@@ -187,6 +187,12 @@ export function verifyEdgeContext(
   const registered = config.edgeKeys[keyId];
   if (!registered || registered.status === "retired") {
     return { status: "invalid", keyId, reason: "UNKNOWN_EDGE_KEY" };
+  }
+  if (registered.notBefore && now < Date.parse(registered.notBefore)) {
+    return { status: "invalid", keyId, reason: "EDGE_KEY_NOT_YET_VALID" };
+  }
+  if (registered.notAfter && now >= Date.parse(registered.notAfter)) {
+    return { status: "invalid", keyId, reason: "EDGE_KEY_EXPIRED" };
   }
   if (registered.nodeId !== edge.nodeId) {
     return { status: "invalid", keyId, nodeId: edge.nodeId, reason: "EDGE_NODE_KEY_MISMATCH" };

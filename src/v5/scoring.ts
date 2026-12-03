@@ -345,7 +345,11 @@ export function scoreChallengeConsistency(
   return { score: clamp(Math.round(score)), confidence };
 }
 
-function edgeTrafficRisk(edgeVerification: EdgeVerification, edge?: EdgeContext): {
+function edgeTrafficRisk(
+  edgeVerification: EdgeVerification,
+  edge: EdgeContext | undefined,
+  expectRawFingerprint: boolean,
+): {
   score: number;
   reasons: string[];
 } {
@@ -384,11 +388,11 @@ function edgeTrafficRisk(edgeVerification: EdgeVerification, edge?: EdgeContext)
     score += 15;
     reasons.push("RESOURCE_GRAPH_LOW");
   }
-  if (!edge.tls?.ja4) {
+  if (expectRawFingerprint && !edge.tls?.ja4) {
     score += 5;
     reasons.push("JA4_MISSING");
   }
-  if (!edge.http?.headerOrderHash) {
+  if (expectRawFingerprint && !edge.http?.headerOrderHash) {
     score += 5;
     reasons.push("HEADER_ORDER_MISSING");
   }
@@ -399,6 +403,7 @@ function browserIntegrityRisk(input: {
   fingerprintConfidence: number;
   clientContext?: Record<string, unknown> | undefined;
   edge?: EdgeContext | undefined;
+  expectRawFingerprint: boolean;
 }): { score: number; reasons: string[] } {
   let score = 10;
   const reasons: string[] = [];
@@ -414,11 +419,11 @@ function browserIntegrityRisk(input: {
     score += 20;
     reasons.push("FINGERPRINT_LOW_CONFIDENCE");
   }
-  if (!input.edge?.tls?.ja4) {
+  if (input.expectRawFingerprint && !input.edge?.tls?.ja4) {
     score += 5;
     reasons.push("NO_TLS_FINGERPRINT");
   }
-  if (!input.edge?.http?.headerOrderHash) {
+  if (input.expectRawFingerprint && !input.edge?.http?.headerOrderHash) {
     score += 5;
     reasons.push("NO_HEADER_ORDER");
   }
@@ -465,11 +470,17 @@ export function assessV5(input: {
   const bns = scoreBehaviorNaturalness(input.behaviorWindows);
   const ctms = scoreTrajectoryMatch(input.behaviorWindows, []);
   const cacs = scoreChallengeConsistency([]);
-  const edge = edgeTrafficRisk(input.edgeVerification, input.edge);
+  const expectRawFingerprint = !input.config.shieldRequired;
+  const edge = edgeTrafficRisk(
+    input.edgeVerification,
+    input.edge,
+    expectRawFingerprint,
+  );
   const browser = browserIntegrityRisk({
     fingerprintConfidence: input.fingerprintConfidence,
     clientContext: input.clientContext,
     edge: input.edge,
+    expectRawFingerprint,
   });
   const trafficRisk = clamp(
     Math.max(

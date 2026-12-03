@@ -36,6 +36,7 @@ import {
   type V5Decision,
   type V5Scores,
 } from "./scoring.js";
+import { trustedRiskContext } from "./trusted-context.js";
 import {
   V5Store,
   type V5AssessmentRecord,
@@ -222,6 +223,18 @@ function isDeviceProofValid(siteKey: string, action: string, origin: string, fin
 }
 
 export class V5Service {
+  private readonly edgeHealth = new Map<
+    string,
+    {
+      nodeId: string;
+      keyId: string;
+      status: string;
+      activeConnections: number;
+      configVersion: string;
+      lastSeenAt: number;
+    }
+  >();
+
   constructor(
     private readonly config: AppConfig,
     private readonly v5: V5Config,
@@ -358,7 +371,8 @@ export class V5Service {
         code: "SESSION_SCOPE_MISMATCH",
       });
     }
-    const storedEdge = (session.data.edge as EdgeContext | null | undefined) ?? input.edge;
+    const storedEdge = session.data.edge as EdgeContext | null | undefined;
+    const activeEdge = input.edge ?? storedEdge ?? undefined;
     const edgeVerification = input.edge
       ? verifyEdgeContext(
           this.v5,
@@ -373,9 +387,15 @@ export class V5Service {
     this.requireAcceptableEdge(edgeVerification, Boolean(input.edge));
     const clientContext = session.data.clientContext as Record<string, unknown> | undefined;
     const behaviorWindows = this.store.listTelemetry(session.id);
-    const riskRequest: RiskRequest = {
+    const trusted = trustedRiskContext({
+      edge: activeEdge,
+      verification: edgeVerification,
       headers: input.headers,
       ip: input.ip,
+    });
+    const riskRequest: RiskRequest = {
+      headers: trusted.headers,
+      ip: trusted.ip,
     };
     const baseRisk: RiskAssessment = this.riskTracker.assess(
       riskRequest,
@@ -394,7 +414,7 @@ export class V5Service {
       fingerprintConfidence: session.fingerprintConfidence,
       clientContext,
       behaviorWindows,
-      edge: storedEdge ?? undefined,
+      edge: activeEdge,
       edgeVerification,
       protectedAction,
       requestRisk: undefined,
@@ -413,7 +433,7 @@ export class V5Service {
         Math.max(this.v5.minChallengeSteps, assessment.recommendedSteps),
         false,
         deviceClassFromUserAgent(
-          String(input.headers["user-agent"] ?? ""),
+          String(trusted.headers["user-agent"] ?? ""),
         ),
         false,
         false,
@@ -457,6 +477,7 @@ export class V5Service {
       status: assessment.decision === "challenge" ? "challenged" : "active",
       data: {
         ...session.data,
+        edge: activeEdge,
         latestAssessmentId: assessmentId,
       },
     });
@@ -850,6 +871,15 @@ export class V5Service {
         edgeVerification: verification,
       });
     }
+    const nodeId = input.edge.nodeId;
+    this.edgeHealth.set(nodeId, {
+      nodeId,
+      keyId: input.edge.keyId,
+      status: input.status ?? "healthy",
+      activeConnections: input.activeConnections ?? 0,
+      configVersion: input.configVersion ?? "v5.1-draft.1",
+      lastSeenAt: Date.now(),
+    });
     return {
       accepted: true as const,
       serverTime: new Date().toISOString(),
@@ -857,6 +887,26 @@ export class V5Service {
       policyVersion: this.v5.policyVersion,
       configVersion: input.configVersion ?? "v5.1-draft.1",
     };
+  }
+
+  edgeStatus(): Array<{
+    nodeId: string;
+    keyId: string;
+    status: string;
+    activeConnections: number;
+    configVersion: string;
+    lastSeenAt: string;
+  }> {
+    const staleAfterMs = 90_000;
+    const now = Date.now();
+    return [...this.edgeHealth.values()]
+      .sort((left, right) => left.nodeId.localeCompare(right.nodeId))
+      .map((entry) => ({
+        ...entry,
+        status:
+          now - entry.lastSeenAt > staleAfterMs ? "stale" : entry.status,
+        lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
+      }));
   }
 
   incident(id: string): V5IncidentRecord | undefined {

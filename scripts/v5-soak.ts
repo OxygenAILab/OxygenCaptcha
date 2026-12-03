@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { signEdgeContext, type EdgeContext } from "../src/v5/edge.js";
+import {
+  shieldProofHeaders,
+  signShieldProof,
+} from "../src/v5/shield-proof.js";
 
 const base = (process.env.OXY_V5_BASE ?? "http://127.0.0.1:8795").replace(/\/$/, "");
 const durationSeconds = Number(process.env.OXY_V5_SOAK_SECONDS ?? "600");
@@ -13,6 +17,7 @@ if (!privateKeyPath) {
   throw new Error("OXY_V5_EDGE_PRIVATE_KEY is required");
 }
 const privateKey = readFileSync(privateKeyPath, "utf8");
+const host = new URL(base).host;
 
 function digest(body: string): string {
   return `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
@@ -60,7 +65,27 @@ function edgeContext(): EdgeContext {
   );
 }
 
-function headersFor(edge: EdgeContext, body: string): Record<string, string> {
+function headersFor(
+  path: string,
+  edge: EdgeContext,
+  body: string,
+): Record<string, string> {
+  const observedAt = new Date();
+  const proof = signShieldProof(
+    {
+      keyId: edge.keyId,
+      timestamp: observedAt.toISOString(),
+      nonce: randomBytes(18).toString("base64url"),
+    },
+    {
+      method: "POST",
+      path,
+      host,
+      origin,
+      body: Buffer.from(body),
+    },
+    privateKey,
+  );
   return {
     "Content-Type": "application/json",
     "X-Oxygen-Challenge-API-Version": "5.1",
@@ -70,6 +95,7 @@ function headersFor(edge: EdgeContext, body: string): Record<string, string> {
     "X-OC-Edge-Signature": edge.signature ?? "",
     "Content-Digest": digest(body),
     Origin: origin,
+    ...shieldProofHeaders(proof),
   };
 }
 
@@ -134,7 +160,7 @@ while (Date.now() < deadline) {
     });
     const session = await request("/v5/sessions", {
       method: "POST",
-      headers: headersFor(edge, body),
+      headers: headersFor("/v5/sessions", edge, body),
       body,
     });
     latencies.push(session.ms);
@@ -150,7 +176,7 @@ while (Date.now() < deadline) {
       });
       const heartbeat = await request("/v5/edge/heartbeat", {
         method: "POST",
-        headers: headersFor(heartbeatEdge, heartbeatBody),
+        headers: headersFor("/v5/edge/heartbeat", heartbeatEdge, heartbeatBody),
         body: heartbeatBody,
       });
       latencies.push(heartbeat.ms);

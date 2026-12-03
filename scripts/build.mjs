@@ -29,6 +29,17 @@ await build({
 });
 
 await build({
+  entryPoints: [resolve(root, "src/shield/server.ts")],
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  packages: "bundle",
+  outfile: resolve(dist, "shield.js"),
+  sourcemap: true,
+});
+
+await build({
   entryPoints: [resolve(root, "src/widget/main.ts")],
   bundle: true,
   platform: "browser",

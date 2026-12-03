@@ -2,15 +2,15 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OxygenChallenge v5 Risk and Verification API",
-    "version": "5.1.0-draft.1",
-    "description": "TEST-ONLY DRAFT. This contract is deployed only to the isolated test origin and must not be connected to production consumers until v5.1 acceptance is complete. Signed edge requests additionally require X-OC-Edge-Key-Id, X-OC-Edge-Timestamp, X-OC-Edge-Nonce, X-OC-Edge-Signature, and Content-Digest. Minor version 5.1 keeps the /v5 major path and requires the X-Oxygen-Challenge-API-Version: 5.1 header.",
-    "x-status": "draft-test-only",
-    "x-edge-node-target": "2026-12-06"
+    "version": "5.1.0-shield.1",
+    "description": "Full-protection MVP. Public /v5 traffic is routed through Cloudflare and the stateless HK2 shield. Signed EdgeContext requests require X-OC-Edge-Key-Id, X-OC-Edge-Timestamp, X-OC-Edge-Nonce, X-OC-Edge-Signature, and Content-Digest. All /v5 routes except /v5/meta and /v5/siteverify additionally require bound X-OC-Shield-* request proof. Minor version 5.1 keeps the /v5 major path and requires X-Oxygen-Challenge-API-Version: 5.1.",
+    "x-status": "active-full-protection-mvp",
+    "x-edge-profile": "hk2-request-shield"
   },
   "servers": [
     {
       "url": "https://v5-captcha.oxygenai.top",
-      "description": "Isolated test environment only"
+      "description": "Cloudflare -> HK2 stateless shield -> HK central origin"
     }
   ],
   "paths": {
@@ -657,6 +657,9 @@
           "banLadderVersion",
           "challengeFloor",
           "edgeSupported",
+          "edgeRequired",
+          "shieldRequired",
+          "edgeProfile",
           "status"
         ],
         "properties": {
@@ -695,6 +698,19 @@
           "edgeSupported": {
             "type": "boolean"
           },
+          "edgeRequired": {
+            "type": "boolean"
+          },
+          "shieldRequired": {
+            "type": "boolean"
+          },
+          "edgeProfile": {
+            "type": "string",
+            "enum": [
+              "full-edge",
+              "hk2-request-shield"
+            ]
+          },
           "edgeAlgorithms": {
             "type": "array",
             "items": {
@@ -704,8 +720,54 @@
                 "ja4h",
                 "http2",
                 "header-order",
-                "tls"
+                "tls",
+                "request-integrity",
+                "source-ip",
+                "country",
+                "ua-shape"
               ]
+            }
+          },
+          "edgeNodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "nodeId",
+                "keyId",
+                "status",
+                "activeConnections",
+                "configVersion",
+                "lastSeenAt"
+              ],
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "keyId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "healthy",
+                    "degraded",
+                    "draining",
+                    "stale"
+                  ]
+                },
+                "activeConnections": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "configVersion": {
+                  "type": "string"
+                },
+                "lastSeenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
             }
           },
           "status": {

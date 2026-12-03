@@ -457,7 +457,7 @@ describe("alpha.8 Turnstile, platform persistence, docs, IP bypass, and legal pa
       expect(meta.headers["x-oxygen-challenge-api-version"]).toBe("1");
       expect(meta.json()).toMatchObject({
         apiVersion: "1",
-        version: "v26.0.11",
+        version: "v26.0.12",
         endpoints: { riskAssess: "/v4/risk/assess" },
       });
 
