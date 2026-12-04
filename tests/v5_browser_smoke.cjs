@@ -6,7 +6,7 @@ const base = (process.env.OXY_V5_TEST_BASE || "http://127.0.0.1:8796").replace(/
 const edgePath =
   process.env.OXY_EDGE_PATH ||
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
-const outputDirectory = path.resolve(__dirname, "..", "_devdocs", "evidence", "v5.2");
+const outputDirectory = path.resolve(__dirname, "..", "_devdocs", "evidence", "v5.3");
 fs.mkdirSync(outputDirectory, { recursive: true });
 const viewportWidth = Number(process.env.OXY_V5_VIEWPORT_WIDTH || 1280);
 const viewportHeight = Number(process.env.OXY_V5_VIEWPORT_HEIGHT || 900);
@@ -152,7 +152,7 @@ async function submitChallengeAndWait(page, frame) {
   await page.waitForTimeout(600);
   const screenshot = path.join(
     outputDirectory,
-    `v5.2-browser-flow-${viewportLabel}.png`,
+    `v5.3-browser-flow-${viewportLabel}.png`,
   );
   await page.screenshot({ path: screenshot, fullPage: true });
 
@@ -171,7 +171,7 @@ async function submitChallengeAndWait(page, frame) {
   console.log(
     JSON.stringify(
       {
-        result: "v5.2 browser flow passed",
+        result: "v5.3 browser flow passed",
         viewport: viewportLabel,
         url: page.url(),
         consoleErrors: relevantConsoleErrors,

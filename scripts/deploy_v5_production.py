@@ -194,7 +194,7 @@ fi
 curl -fsS http://127.0.0.1:8791/v1/meta >/dev/null
 curl -fsS http://127.0.0.1:8791/v2/meta >/dev/null
 curl -fsS http://127.0.0.1:8791/v4/meta >/dev/null
-curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.2' http://127.0.0.1:8791/v5/meta >/dev/null
+curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.3' http://127.0.0.1:8791/v5/meta >/dev/null
 echo "v5 production v1/v2/v4/v5 endpoints healthy"
 rm -f "$archive" "$new_env"
 rm -rf "$work"

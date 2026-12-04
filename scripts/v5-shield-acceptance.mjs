@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 const base = (process.env.OXY_V5_TEST_BASE || "https://v5-captcha.oxygenai.top").replace(/\/$/, "");
 const host = new URL(base).hostname;
 const edgeIp = process.env.OXY_V5_SHIELD_IP || "23.148.28.250";
-const outputDirectory = resolve(import.meta.dirname, "../_devdocs/evidence/v5.2");
+const outputDirectory = resolve(import.meta.dirname, "../_devdocs/evidence/v5.3");
 const startedAt = new Date();
 
 function sleep(milliseconds) {
@@ -122,14 +122,16 @@ async function main() {
   );
 
   const v5Meta = await request("/v5/meta", {
-    headers: { "X-Oxygen-Challenge-API-Version": "5.2" },
+    headers: { "X-Oxygen-Challenge-API-Version": "5.3" },
   });
   assertCheck(
     checks,
     "v5 metadata through shield",
     v5Meta.status === 200 &&
-      v5Meta.body?.apiVersion === "5.2" &&
+      v5Meta.body?.apiVersion === "5.3" &&
       v5Meta.body?.supportedApiVersions?.includes("5.1") &&
+      v5Meta.body?.supportedApiVersions?.includes("5.2") &&
+      v5Meta.body?.supportedApiVersions?.includes("5.3") &&
       v5Meta.body?.shieldRequired === true &&
       v5Meta.body?.edgeProfile === "hk2-request-shield",
     {
@@ -178,7 +180,7 @@ async function main() {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Oxygen-Challenge-API-Version": "5.2",
+      "X-Oxygen-Challenge-API-Version": "5.3",
       Origin: base,
     },
     body: "{",
@@ -192,7 +194,7 @@ async function main() {
   );
 
   const missingChallenge = await request("/v5/challenges/oc_missing", {
-    headers: { "X-Oxygen-Challenge-API-Version": "5.2" },
+    headers: { "X-Oxygen-Challenge-API-Version": "5.3" },
   });
   assertCheck(
     checks,
@@ -221,7 +223,7 @@ async function main() {
     Array.from({ length: burstSize }, async () => {
       try {
         return await requestOnce("/v5/meta", {
-          headers: { "X-Oxygen-Challenge-API-Version": "5.2" },
+          headers: { "X-Oxygen-Challenge-API-Version": "5.3" },
         });
       } catch (error) {
         return {
@@ -248,8 +250,8 @@ async function main() {
 
   const summary = {
     result: checks.every((check) => check.passed)
-      ? "v5.2 public shield acceptance passed"
-      : "v5.2 public shield acceptance failed",
+      ? "v5.3 public shield acceptance passed"
+      : "v5.3 public shield acceptance failed",
     base,
     edgeIp,
     startedAt: startedAt.toISOString(),
@@ -258,7 +260,7 @@ async function main() {
   };
   await mkdir(outputDirectory, { recursive: true });
   await writeFile(
-    resolve(outputDirectory, "v5.2-hk2-shield-acceptance.json"),
+    resolve(outputDirectory, "v5.3-hk2-shield-acceptance.json"),
     `${JSON.stringify(summary, null, 2)}\n`,
     "utf8",
   );

@@ -29,7 +29,7 @@ The following are known limitations, not vulnerabilities by themselves:
 - Vision models can solve screenshot-based challenges.
 - Automated browsers can synthesize keyboard and pointer events.
 - Calculation challenges are easy for computers.
-- v1/v2/v4 challenge state is in-memory, and v5.2 is a single-node SQLite deployment;
+- v1/v2/v4 challenge state is in-memory, and v5.3 is a single-node SQLite deployment;
   neither is suitable for multi-instance deployment without Redis/Valkey and
   PostgreSQL migration.
 - BNS/CACS/CTMS are uncalibrated heuristic-v0 signals and must not be treated as

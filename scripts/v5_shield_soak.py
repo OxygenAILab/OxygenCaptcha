@@ -14,7 +14,7 @@ BASE = os.environ.get("OXY_V5_BASE", "https://v5-captcha.oxygenai.top").rstrip(
 )
 DURATION = int(os.environ.get("OXY_V5_SOAK_SECONDS", "600"))
 INTERVAL = float(os.environ.get("OXY_V5_SOAK_INTERVAL_MS", "10000")) / 1000
-OUT = Path("_devdocs/evidence/v5.2")
+OUT = Path("_devdocs/evidence/v5.3")
 OUT.mkdir(parents=True, exist_ok=True)
 
 
@@ -26,7 +26,7 @@ def request(
     timeout: float = 20,
 ) -> tuple[int, float, dict]:
     headers = {
-        "X-Oxygen-Challenge-API-Version": "5.2",
+        "X-Oxygen-Challenge-API-Version": "5.3",
         "User-Agent": os.environ.get(
             "OXY_V5_SOAK_USER_AGENT",
             (
@@ -163,9 +163,9 @@ def main() -> None:
         return round(ordered[index])
 
     summary = {
-        "result": "v5.2 HK2 shield soak passed"
+        "result": "v5.3 HK2 shield soak passed"
         if not failures
-        else "v5.2 HK2 shield soak failed",
+        else "v5.3 HK2 shield soak failed",
         "base": BASE,
         "finishedAt": datetime.now(timezone.utc).isoformat(),
         "durationSeconds": round(elapsed, 2),
@@ -181,7 +181,7 @@ def main() -> None:
             "mean": round(statistics.mean(latencies)) if latencies else 0,
         },
     }
-    output = OUT / "v5.2-hk2-shield-soak.json"
+    output = OUT / "v5.3-hk2-shield-soak.json"
     output.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if failures:

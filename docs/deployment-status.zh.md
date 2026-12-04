@@ -1,8 +1,34 @@
 # 部署状态
 
-当前版本：`v26.0.13`
+当前版本：`v26.0.14`
 
-## v5.2 单节点生产化与影子灰度
+## v5.3 在线灰度控制
+
+截至 2026-12-04，v5.3 中央服务与 HK2 盾层已升级，生产默认仍是 `shadow`：
+
+| 项目 | 状态 |
+|---|---|
+| 生产中央 | `captcha.oxygenai.top:8791`，`26.0.14-v5.3.0` |
+| 隔离测试 | `/opt/oxygenchallenge-v5-test:8795`，`26.0.14-v5.3.0`，`enforce` |
+| HK2 盾层 | `26.0.14-v5.3-shield.1`，`/shield/ready` 返回 200 |
+| 在线 rollout API | `GET/PUT/DELETE /v5/rollout/:siteKey`，使用 `X-OC-Site-Secret` |
+| Rollout 持久化 | `v5_rollout_overrides` + `v5_rollout_events`，override 最长 24 小时；`enforce` 最长 1 小时且要求确认 |
+| Rollout smoke | `enforce -> shadow override -> environment` 已通过，审计事件已写入 SQLite |
+| 迁移备份 | `/opt/oxygenchallenge/data/v5.sqlite.backup-v5.3-20261204T083122Z` 与隔离环境同时间备份 |
+
+验证证据：
+
+- `npm run typecheck`、4 个测试文件 `72/72`、`npm run build`、`test:shield:e2e` 通过。
+- OpenAPI v5.3：14 条路径、48 个 schema、138 个 `$ref`、0 个悬空引用。
+- HK 发起 v5.3 公网盾层验收：11/11 通过。
+- Playwright Edge 桌面 `1280x900`、移动端 `390x844` 流程通过，页面/控制台/失败响应均为 0。
+- 10 分钟公网 soak 从 HK 发起：600 秒、55 轮、165 请求、0 失败、0 retry；
+  p50 227 ms、p95 745 ms、p99 1449 ms、max 6722 ms。
+- 证据：`_devdocs/evidence/v5.3/v5.3-hk2-shield-acceptance.json`、
+  `_devdocs/evidence/v5.3/v5.3-hk2-shield-soak.json` 与
+  `_devdocs/evidence/v5.3/v5.3-hk2-shield-flow-{1280x900,390x844}.png`。
+
+## v5.2 单节点生产化与影子灰度（历史基线）
 
 截至 2026-12-04，v5.2 中央服务、隔离测试服务和 HK2 盾层均已升级；生产 v5 先以
 `shadow` 观察，不会直接进入 `challenge` 或 `enforce`：

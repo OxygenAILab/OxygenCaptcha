@@ -24,7 +24,7 @@ type StoredDeviceIdentity = {
 };
 
 const SOURCE = "oxygenguard";
-const API_VERSION = "5.2";
+const API_VERSION = "5.3";
 const DB_NAME = "oxygen-guard-v5";
 const STORE_NAME = "identity";
 const IDENTITY_KEY = "device";

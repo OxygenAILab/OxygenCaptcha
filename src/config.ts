@@ -339,7 +339,7 @@ function v5Config(
       env.OXY_V5_DATABASE_FILE?.trim() ||
       platformDataFile.replace(/platform\.json$/i, "v5.sqlite"),
     publicOrigin: (env.OXY_V5_PUBLIC_ORIGIN?.trim() || publicOrigin).replace(/\/$/, ""),
-    policyVersion: env.OXY_V5_POLICY_VERSION?.trim() || "2026-12-04.2",
+    policyVersion: env.OXY_V5_POLICY_VERSION?.trim() || "2026-12-04.3",
     sessionTtlSeconds: integerFromEnv(
       env.OXY_V5_SESSION_TTL_SECONDS,
       900,

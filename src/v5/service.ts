@@ -48,10 +48,12 @@ import {
   type V5AssessmentRecord,
   type V5IncidentRecord,
   type V5MetricsSummary,
+  type V5RolloutEventRecord,
+  type V5RolloutOverrideRecord,
   type V5SessionRecord,
 } from "./store.js";
 
-const V5_API_VERSION = "5.2" as const;
+const V5_API_VERSION = "5.3" as const;
 
 export type V5PublicSite = {
   siteKey: string;
@@ -1081,7 +1083,7 @@ export class V5Service {
       keyId: input.edge.keyId,
       status: input.status ?? "healthy",
       activeConnections: input.activeConnections ?? 0,
-      configVersion: input.configVersion ?? "v5.2",
+      configVersion: input.configVersion ?? "v5.3",
       lastSeenAt: Date.now(),
     });
     return {
@@ -1089,7 +1091,7 @@ export class V5Service {
       serverTime: new Date().toISOString(),
       recommendedHeartbeatSeconds: 30,
       policyVersion: this.v5.policyVersion,
-      configVersion: input.configVersion ?? "v5.2",
+      configVersion: input.configVersion ?? "v5.3",
     };
   }
 
@@ -1128,6 +1130,92 @@ export class V5Service {
     };
   }
 
+  rolloutStatus(input: {
+    siteKey: string;
+    headers: Record<string, string | string[] | undefined>;
+  }): {
+    apiVersion: typeof V5_API_VERSION;
+    siteKey: string;
+    mode: V5RolloutMode;
+    source: "environment" | "override";
+    environmentMode: V5RolloutMode;
+    override: V5RolloutOverrideRecord | null;
+    latestChange: V5RolloutEventRecord | null;
+  } {
+    const site = this.authorizedSite(input.siteKey, input.headers);
+    return this.rolloutStatusForSite(site.key);
+  }
+
+  updateRollout(input: {
+    siteKey: string;
+    headers: Record<string, string | string[] | undefined>;
+    mode: V5RolloutMode;
+    ttlSeconds: number;
+    reason: string;
+    confirm: boolean;
+    actor?: string | undefined;
+  }): {
+    apiVersion: typeof V5_API_VERSION;
+    siteKey: string;
+    mode: V5RolloutMode;
+    source: "environment" | "override";
+    environmentMode: V5RolloutMode;
+    override: V5RolloutOverrideRecord | null;
+    latestChange: V5RolloutEventRecord | null;
+  } {
+    const site = this.authorizedSite(input.siteKey, input.headers);
+    if ((input.mode === "enforce" || input.mode === "off") && !input.confirm) {
+      throw Object.assign(new Error("ROLLOUT_CONFIRMATION_REQUIRED"), {
+        statusCode: 409,
+        code: "ROLLOUT_CONFIRMATION_REQUIRED",
+      });
+    }
+    if (input.mode === "enforce" && input.ttlSeconds > 3_600) {
+      throw Object.assign(new Error("ROLLOUT_TTL_TOO_LONG"), {
+        statusCode: 400,
+        code: "ROLLOUT_TTL_TOO_LONG",
+        message: "enforce overrides may not exceed 3600 seconds",
+      });
+    }
+    const previousMode = this.rolloutMode(site.key);
+    const actor = input.actor?.trim() || `site:${site.key}`;
+    this.store.setRolloutOverride({
+      siteKey: site.key,
+      previousMode,
+      mode: input.mode,
+      actor,
+      reason: input.reason,
+      expiresAt: Date.now() + input.ttlSeconds * 1000,
+    });
+    return this.rolloutStatusForSite(site.key);
+  }
+
+  clearRollout(input: {
+    siteKey: string;
+    headers: Record<string, string | string[] | undefined>;
+    reason: string;
+    actor?: string | undefined;
+  }): {
+    apiVersion: typeof V5_API_VERSION;
+    siteKey: string;
+    mode: V5RolloutMode;
+    source: "environment" | "override";
+    environmentMode: V5RolloutMode;
+    override: V5RolloutOverrideRecord | null;
+    latestChange: V5RolloutEventRecord | null;
+  } {
+    const site = this.authorizedSite(input.siteKey, input.headers);
+    const previousMode = this.rolloutMode(site.key);
+    const actor = input.actor?.trim() || `site:${site.key}`;
+    this.store.clearRolloutOverride({
+      siteKey: site.key,
+      previousMode,
+      actor,
+      reason: input.reason,
+    });
+    return this.rolloutStatusForSite(site.key);
+  }
+
   metrics(input: {
     siteKey: string;
     headers: Record<string, string | string[] | undefined>;
@@ -1138,14 +1226,11 @@ export class V5Service {
     siteKey: string;
     window: { from: string; to: string };
     rolloutMode: V5RolloutMode;
+    rolloutSource: "environment" | "override";
+    latestRolloutChange: V5RolloutEventRecord | null;
   } {
-    const site = getSite(this.config, input.siteKey);
-    if (!site || !secretsMatch(site.secret, authorizationSecret(input.headers))) {
-      throw Object.assign(new Error("UNAUTHORIZED"), {
-        statusCode: 401,
-        code: "UNAUTHORIZED",
-      });
-    }
+    const site = this.authorizedSite(input.siteKey, input.headers);
+    const status = this.rolloutStatusForSite(site.key);
     return {
       apiVersion: V5_API_VERSION,
       siteKey: site.key,
@@ -1153,7 +1238,9 @@ export class V5Service {
         from: new Date(input.since).toISOString(),
         to: new Date(input.until).toISOString(),
       },
-      rolloutMode: this.rolloutMode(site.key),
+      rolloutMode: status.mode,
+      rolloutSource: status.source,
+      latestRolloutChange: status.latestChange,
       ...this.store.assessmentMetrics(site.key, input.since, input.until),
     };
   }
@@ -1292,7 +1379,48 @@ export class V5Service {
   }
 
   private rolloutMode(siteKey: string): V5RolloutMode {
-    return this.v5.rolloutBySite[siteKey] ?? this.v5.rolloutDefault;
+    return (
+      this.store.getRolloutOverride(siteKey)?.mode ??
+      this.v5.rolloutBySite[siteKey] ??
+      this.v5.rolloutDefault
+    );
+  }
+
+  private authorizedSite(
+    siteKey: string,
+    headers: Record<string, string | string[] | undefined>,
+  ): SiteConfig {
+    const site = getSite(this.config, siteKey);
+    if (!site || !secretsMatch(site.secret, authorizationSecret(headers))) {
+      throw Object.assign(new Error("UNAUTHORIZED"), {
+        statusCode: 401,
+        code: "UNAUTHORIZED",
+      });
+    }
+    return site;
+  }
+
+  private rolloutStatusForSite(siteKey: string): {
+    apiVersion: typeof V5_API_VERSION;
+    siteKey: string;
+    mode: V5RolloutMode;
+    source: "environment" | "override";
+    environmentMode: V5RolloutMode;
+    override: V5RolloutOverrideRecord | null;
+    latestChange: V5RolloutEventRecord | null;
+  } {
+    const environmentMode =
+      this.v5.rolloutBySite[siteKey] ?? this.v5.rolloutDefault;
+    const override = this.store.getRolloutOverride(siteKey);
+    return {
+      apiVersion: V5_API_VERSION,
+      siteKey,
+      mode: override?.mode ?? environmentMode,
+      source: override ? "override" : "environment",
+      environmentMode,
+      override: override ?? null,
+      latestChange: this.store.latestRolloutEvent(siteKey) ?? null,
+    };
   }
 
   private effectiveDecision(

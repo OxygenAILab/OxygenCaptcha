@@ -116,7 +116,7 @@ function shieldHeaders(extra: Record<string, string> = {}): Record<string, strin
     "x-oc-shield-sni": host,
     "user-agent":
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36",
-    "x-oxygen-challenge-api-version": "5.2",
+    "x-oxygen-challenge-api-version": "5.3",
     ...extra,
   };
 }
@@ -218,7 +218,7 @@ try {
       host,
       origin: "https://app.test",
       "content-type": "application/json",
-      "x-oxygen-challenge-api-version": "5.2",
+    "x-oxygen-challenge-api-version": "5.3",
     },
     body: JSON.stringify(payload),
   });
@@ -276,7 +276,7 @@ try {
   await expectStatus(unavailable, 502, "upstream unavailable");
 
   console.log(JSON.stringify({
-    result: "v5.2 shield smoke passed",
+    result: "v5.3 shield smoke passed",
     sessionId: throughBody.sessionId,
     edgeNode: throughBody.edgeVerification.nodeId,
     directStatus: direct.status,

@@ -45,8 +45,8 @@ const PAGE_META: Record<
     kickerEn: "OxygenAccount, app credentials, and development IP bypass",
   },
   v5: {
-    titleZh: "v5.2 风险协同 API",
-    titleEn: "v5.2 Risk Coordination API",
+    titleZh: "v5.3 风险协同 API",
+    titleEn: "v5.3 Risk Coordination API",
     kickerZh: "行为评分、挑战评分、轨迹吻合度与边缘签名",
     kickerEn: "Behavior, challenge, trajectory, rollout, and signed edge signals",
   },
@@ -58,7 +58,7 @@ function navMarkup(active: DocsPage): string {
     ["/docs/embed", "embed", "嵌入", "Embed"],
     ["/docs/integration", "integration", "接入", "Integration"],
     ["/docs/platform", "platform", "开放平台", "Platform"],
-    ["/docs/v5", "v5", "v5.2 API", "v5.2 API"],
+    ["/docs/v5", "v5", "v5.3 API", "v5.3 API"],
   ]
     .map(
       ([href, page, zh, en]) => `
@@ -74,11 +74,11 @@ function pageIndex(origin: string): string {
   return `
     <section class="doc-hero doc-hero-secondary">
       <div class="doc-hero-copy">
-        <p class="doc-kicker"><span class="zh">API v1 / v2 / v4 / v5.2</span><span class="en">API v1 / v2 / v4 / v5.2</span></p>
+        <p class="doc-kicker"><span class="zh">API v1 / v2 / v4 / v5.3</span><span class="en">API v1 / v2 / v4 / v5.3</span></p>
         <h2><span class="zh">在几分钟内接入验证</span><span class="en">Add verification in minutes</span></h2>
         <p>
-          <span class="zh">OxygenChallenge 同时提供浏览器组件、服务端 JSON API 和 v5.2 风险会话。基础嵌入只需消费一次性令牌；需要行为遥测、按站点灰度或边缘签名时使用 v5.2。</span>
-          <span class="en">OxygenChallenge provides a browser widget, server JSON API, and v5.2 risk sessions. Basic embeds consume a one-time token; use v5.2 for behavior telemetry, per-site rollout, or signed edge signals.</span>
+          <span class="zh">OxygenChallenge 同时提供浏览器组件、服务端 JSON API 和 v5.3 风险会话。基础嵌入只需消费一次性令牌；需要行为遥测、在线灰度或边缘签名时使用 v5.3。</span>
+          <span class="en">OxygenChallenge provides a browser widget, server JSON API, and v5.3 risk sessions. Basic embeds consume a one-time token; use v5.3 for behavior telemetry, online rollout, or signed edge signals.</span>
         </p>
       </div>
       <div class="doc-hero-links">
@@ -114,8 +114,8 @@ function pageIndex(origin: string): string {
         <div><code>POST /v2/risk/assess</code><span><span class="zh">在创建挑战前评估风险</span><span class="en">Assess risk before creating a challenge</span></span></div>
         <div><code>POST /v4/challenges</code><span><span class="zh">带嵌入背景主题的 API v4 会话</span><span class="en">API v4 session with embed background theme</span></span></div>
         <div><code>POST /v4/risk/assess</code><span><span class="zh">评估风险并返回可复用主题</span><span class="en">Assess risk and return a reusable theme</span></span></div>
-        <div><code>GET /v5/meta</code><span><span class="zh">发现 v5.2 能力、rollout 和模型状态</span><span class="en">Discover v5.2 capabilities, rollout, and model status</span></span></div>
-        <div><code>POST /v5/sessions</code><span><span class="zh">创建带行为窗口和风险上下文的 v5.2 会话</span><span class="en">Create a v5.2 session with behavior windows and risk context</span></span></div>
+        <div><code>GET /v5/meta</code><span><span class="zh">发现 v5.3 能力、rollout 和模型状态</span><span class="en">Discover v5.3 capabilities, rollout, and model status</span></span></div>
+        <div><code>POST /v5/sessions</code><span><span class="zh">创建带行为窗口和风险上下文的 v5.3 会话</span><span class="en">Create a v5.3 session with behavior windows and risk context</span></span></div>
         <div><code>POST /v5/assess</code><span><span class="zh">计算 BNS、CACS、CTMS 与灰度后决策</span><span class="en">Calculate BNS, CACS, CTMS, and rollout decision</span></span></div>
         <div><code>POST /v5/metrics/summary</code><span><span class="zh">使用站点 secret 查询 shadow 指标</span><span class="en">Query shadow metrics with a site secret</span></span></div>
         <div><code>POST /v1/challenges/:id/verify</code><span><span class="zh">提交交互证据</span><span class="en">Submit interaction evidence</span></span></div>
@@ -363,16 +363,16 @@ function pageV5(origin: string): string {
   return `
     <section class="doc-hero doc-hero-secondary">
       <div class="doc-hero-copy">
-        <p class="doc-kicker">API 5.2</p>
+        <p class="doc-kicker">API 5.3</p>
         <h2><span class="zh">可影子灰度的生产风险会话</span><span class="en">Production risk sessions with shadow rollout</span></h2>
         <p>
-          <span class="zh">v5.2 把站点内行为、挑战行为、鼠标轨迹吻合度和边缘网络信号合并在同一个风险决策中，并新增 <code>off/shadow/challenge/enforce</code> 按站点灰度。请求必须发送 <code>X-Oxygen-Challenge-API-Version: 5.2</code>；迁移期继续接受 <code>5.1</code>。</span>
-          <span class="en">v5.2 combines site interaction, challenge behavior, pointer trajectory consistency, and edge signals in one decision, with per-site <code>off/shadow/challenge/enforce</code> rollout. Requests must send <code>X-Oxygen-Challenge-API-Version: 5.2</code>; <code>5.1</code> remains accepted during migration.</span>
+          <span class="zh">v5.3 把站点内行为、挑战行为、鼠标轨迹吻合度和边缘网络信号合并在同一个风险决策中，并支持通过 site secret 在线管理 <code>off/shadow/challenge/enforce</code>。请求发送 <code>X-Oxygen-Challenge-API-Version: 5.3</code>；迁移期继续接受 <code>5.1</code> 与 <code>5.2</code>。</span>
+          <span class="en">v5.3 combines site interaction, challenge behavior, pointer trajectory consistency, and edge signals in one decision, with site-secret-authenticated online <code>off/shadow/challenge/enforce</code> control. Send <code>X-Oxygen-Challenge-API-Version: 5.3</code>; <code>5.1</code> and <code>5.2</code> remain accepted during migration.</span>
         </p>
       </div>
       <div class="doc-hero-links">
         <a class="button-primary" href="/v5/demo"><span class="zh">打开测试页</span><span class="en">Open test page</span></a>
-        <a class="button-secondary" href="/openapi.v5.2.json">OpenAPI 5.2</a>
+        <a class="button-secondary" href="/openapi.v5.3.json">OpenAPI 5.3</a>
       </div>
     </section>
     <section class="doc-section">
@@ -390,6 +390,9 @@ function pageV5(origin: string): string {
         <div><code>POST /v5/clearance/check</code><span><span class="zh">在受保护服务端动作前查询 clearance 或封禁</span><span class="en">Check clearance or an active ban before a protected server action</span></span></div>
         <div><code>POST /v5/siteverify</code><span><span class="zh">一次性消费 v5 token</span><span class="en">Consume a one-time v5 token</span></span></div>
          <div><code>POST /v5/metrics/summary</code><span><span class="zh">以站点 secret 查询 shadow 决策与评分分布</span><span class="en">Query shadow decisions and score distributions with the site secret</span></span></div>
+        <div><code>GET /v5/rollout/:siteKey</code><span><span class="zh">读取环境默认、在线覆盖与最近一次审计事件</span><span class="en">Read the environment default, online override, and latest audit event</span></span></div>
+        <div><code>PUT /v5/rollout/:siteKey</code><span><span class="zh">最短 60 秒、最长 24 小时的在线灰度切换</span><span class="en">Apply an online rollout from 60 seconds to 24 hours</span></span></div>
+        <div><code>DELETE /v5/rollout/:siteKey</code><span><span class="zh">撤销在线覆盖并回到环境默认</span><span class="en">Remove the online override and restore the environment default</span></span></div>
         <div><code>POST /v5/edge/heartbeat</code><span><span class="zh">独立边缘节点签名心跳</span><span class="en">Signed edge-node heartbeat</span></span></div>
          <div><code>GET /v5/readyz</code><span><span class="zh">SQLite 与 v5 存储 readiness</span><span class="en">SQLite and v5-store readiness</span></span></div>
         <div><code>GET /v5/incidents/:id</code><span><span class="zh">读取封禁 incident 摘要</span><span class="en">Read a ban incident summary</span></span></div>
@@ -411,8 +414,8 @@ function pageV5(origin: string): string {
       </div>
     </section>
     <section class="doc-callout">
-      <strong><span class="zh">当前状态：v5.2 单节点生产化，可影子灰度</span><span class="en">Current status: v5.2 single-node productionization, shadow-ready</span></strong>
-      <p><span class="zh">公开 v5.2 请求经过 Cloudflare-only HK2 挡刀层、请求级 ShieldProof、签名 EdgeContext 和受限 SSH 回源。SQLite 持久化 session、assessment、token、challenge snapshot、incident 和灰度指标。BNS/CACS/CTMS 仍是未校准的启发式 v0 信号，生产默认应使用 shadow。</span><span class="en">Public v5.2 traffic passes through the Cloudflare-only HK2 shield, request-level ShieldProof, signed EdgeContext, and a restricted SSH origin path. SQLite persists sessions, assessments, tokens, challenge snapshots, incidents, and rollout metrics. BNS/CACS/CTMS remain uncalibrated heuristic-v0 signals; production should default to shadow.</span></p>
+      <strong><span class="zh">当前状态：v5.3 单节点生产化，支持在线灰度控制</span><span class="en">Current status: v5.3 single-node productionization with online rollout control</span></strong>
+      <p><span class="zh">公开 v5.3 请求经过 Cloudflare-only HK2 挡刀层、请求级 ShieldProof、签名 EdgeContext 和受限 SSH 回源。SQLite 持久化 session、assessment、token、challenge snapshot、incident、rollout override 和审计事件。BNS/CACS/CTMS 仍是未校准的启发式 v0 信号，生产默认应使用 shadow。</span><span class="en">Public v5.3 traffic passes through the Cloudflare-only HK2 shield, request-level ShieldProof, signed EdgeContext, and a restricted SSH origin path. SQLite persists sessions, assessments, tokens, challenge snapshots, incidents, rollout overrides, and audit events. BNS/CACS/CTMS remain uncalibrated heuristic-v0 signals; production should default to shadow.</span></p>
       <p class="doc-origin"><span class="zh">中央源站</span><span class="en">Central origin</span>: <code>${base}</code></p>
     </section>`;
 }
@@ -515,7 +518,7 @@ export function docsPageHtml(config: AppConfig, page: DocsPage): string {
     <a class="brand" href="/">OxygenChallenge</a>
     <nav class="top-links">
       <a href="/docs">Docs</a>
-      <a href="/docs/v5">v5.2</a>
+      <a href="/docs/v5">v5.3</a>
       <a href="/platform">Open Platform</a>
       <a href="/openapi.yaml">OpenAPI</a>
       <a href="/captcha">/captcha</a>

@@ -1,0 +1,2807 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OxygenChallenge v5 Risk and Verification API",
+    "version": "5.3.0",
+    "description": "Production-operable single-node v5 API with persistent per-site rollout control. API v5.3 accepts v5.1 and v5.2 headers during migration, provides authenticated rollout overrides with expiry and audit events, and keeps BNS/CACS/CTMS as uncalibrated heuristic-v0 signals.",
+    "x-status": "production-operable-rollout-control",
+    "x-edge-profile": "hk2-request-shield",
+    "x-model-status": "heuristic-v0-uncalibrated"
+  },
+  "servers": [
+    {
+      "url": "https://v5-captcha.oxygenai.top",
+      "description": "Cloudflare -> HK2 stateless shield -> HK central origin"
+    }
+  ],
+  "paths": {
+    "/v5/meta": {
+      "get": {
+        "operationId": "getV5Meta",
+        "summary": "Return v5 capability, policy, model, and schema versions",
+        "responses": {
+          "200": {
+            "description": "v5 metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v5/sessions": {
+      "post": {
+        "operationId": "createV5Session",
+        "summary": "Create a browser risk session",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/v5/telemetry": {
+      "post": {
+        "operationId": "submitV5Telemetry",
+        "summary": "Submit one privacy-filtered behavior feature window",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelemetryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Telemetry accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/SessionConflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/v5/assess": {
+      "post": {
+        "operationId": "assessV5Risk",
+        "summary": "Assess the current session and return a risk decision",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssessRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Risk decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/OriginDenied"
+          },
+          "409": {
+            "$ref": "#/components/responses/SessionConflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/v5/edge/heartbeat": {
+      "post": {
+        "operationId": "edgeHeartbeat",
+        "summary": "Submit a signed independent edge-node heartbeat",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdgeHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Heartbeat accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EdgeHeartbeatResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Edge nonce replay or timestamp outside the accepted window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          }
+        }
+      }
+    },
+    "/v5/challenges/{challengeId}": {
+      "get": {
+        "operationId": "getV5Challenge",
+        "summary": "Get the current challenge state",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ChallengeId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Challenge state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Challenge"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ChallengeNotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/ChallengeExpired"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          }
+        }
+      }
+    },
+    "/v5/challenges/{challengeId}/verify": {
+      "post": {
+        "operationId": "verifyV5Challenge",
+        "summary": "Submit evidence for one challenge step",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ChallengeId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Step result or final verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StepResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/VerificationResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "410": {
+            "$ref": "#/components/responses/ChallengeExpired"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/v5/clearance/check": {
+      "post": {
+        "operationId": "checkV5Clearance",
+        "summary": "Server-to-server clearance and ban lookup",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearanceCheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Clearance decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearanceCheckResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          }
+        }
+      }
+    },
+    "/v5/siteverify": {
+      "post": {
+        "operationId": "siteverifyV5",
+        "summary": "Consume a one-time v5 verification token",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteverifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token verification result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteverifyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          }
+        }
+      }
+    },
+    "/v5/incidents/{incidentId}": {
+      "get": {
+        "operationId": "getV5Incident",
+        "summary": "Return masked incident and appeal information",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          },
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Masked incident",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incident"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          }
+        }
+      }
+    },
+    "/v5/appeals": {
+      "post": {
+        "operationId": "createV5Appeal",
+        "summary": "Create an appeal for a v5 incident",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppealRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Appeal accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppealResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "426": {
+            "$ref": "#/components/responses/ApiVersionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/v5/readyz": {
+      "get": {
+        "operationId": "v5Readiness",
+        "summary": "Check v5 store readiness",
+        "responses": {
+          "200": {
+            "description": "SQLite-backed v5 state is ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "v5 state is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v5/metrics/summary": {
+      "post": {
+        "operationId": "v5MetricsSummary",
+        "summary": "Summarize shadow rollout decisions for a site",
+        "parameters": [
+          {
+            "name": "X-OC-Site-Secret",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricsSummaryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision and score distribution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid metrics window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid site secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v5/rollout/{siteKey}": {
+      "parameters": [
+        {
+          "name": "siteKey",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          }
+        },
+        {
+          "name": "X-OC-Site-Secret",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "v5GetRollout",
+        "summary": "Read the effective rollout policy and latest audit event",
+        "responses": {
+          "200": {
+            "description": "Current rollout state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloutStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid site secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "v5UpdateRollout",
+        "summary": "Set a temporary rollout override",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RolloutUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated rollout state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloutStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid rollout request or enforce TTL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "v5ClearRollout",
+        "summary": "Remove the override and restore the environment default",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RolloutResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Environment rollout restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloutStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ApiVersion": {
+        "name": "X-Oxygen-Challenge-API-Version",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "5.3",
+            "5.2",
+            "5.1"
+          ]
+        },
+        "description": "Required API version. v5.3 is current; v5.1 and v5.2 remain accepted during migration."
+      },
+      "ChallengeId": {
+        "name": "challengeId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "EdgeKeyId": {
+        "name": "X-OC-Edge-Key-Id",
+        "in": "header",
+        "required": false,
+        "description": "Required whenever edge context is present; must match edge.keyId.",
+        "schema": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        }
+      },
+      "EdgeTimestamp": {
+        "name": "X-OC-Edge-Timestamp",
+        "in": "header",
+        "required": false,
+        "description": "Required whenever edge context is present; ISO 8601 within the configured skew.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "EdgeNonce": {
+        "name": "X-OC-Edge-Nonce",
+        "in": "header",
+        "required": false,
+        "description": "Required whenever edge context is present; one-time nonce.",
+        "schema": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        }
+      },
+      "EdgeSignature": {
+        "name": "X-OC-Edge-Signature",
+        "in": "header",
+        "required": false,
+        "description": "Required whenever edge context is present; Ed25519 OC-EDGE-V1 signature.",
+        "schema": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 4096
+        }
+      },
+      "ContentDigest": {
+        "name": "Content-Digest",
+        "in": "header",
+        "required": false,
+        "description": "Required whenever edge context is present. RFC 9530 sha-256=:base64: value of the raw request body.",
+        "schema": {
+          "type": "string",
+          "pattern": "^sha-256=:[A-Za-z0-9+/=]+:$"
+        }
+      }
+    },
+    "responses": {
+      "InvalidRequest": {
+        "description": "Invalid request",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid server authentication",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "OriginDenied": {
+        "description": "Origin or action denied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "SessionConflict": {
+        "description": "Session expired, consumed, or sequence conflict",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ChallengeNotFound": {
+        "description": "Challenge not found",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ChallengeExpired": {
+        "description": "Challenge expired or consumed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ApiVersionRequired": {
+        "description": "Caller must upgrade to API v5.3",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "api_version_required",
+              "required_version": "5.3"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Rate limited or challenge cost exceeded",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Resource not found",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "MetaResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "apiVersion",
+          "policyVersion",
+          "modelVersion",
+          "schemaVersion",
+          "banLadderVersion",
+          "challengeFloor",
+          "edgeSupported",
+          "edgeRequired",
+          "shieldRequired",
+          "edgeProfile",
+          "status",
+          "supportedApiVersions",
+          "rollout",
+          "productionStage",
+          "modelStatus",
+          "calibrationStatus",
+          "rolloutControl"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "apiVersion": {
+            "type": "string",
+            "const": "5.3"
+          },
+          "apiMajor": {
+            "type": "integer",
+            "const": 5
+          },
+          "apiMinor": {
+            "type": "integer",
+            "const": 3
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "modelVersion": {
+            "type": "string"
+          },
+          "schemaVersion": {
+            "type": "string"
+          },
+          "banLadderVersion": {
+            "type": "string"
+          },
+          "challengeFloor": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 8
+          },
+          "edgeSupported": {
+            "type": "boolean"
+          },
+          "edgeRequired": {
+            "type": "boolean"
+          },
+          "shieldRequired": {
+            "type": "boolean"
+          },
+          "edgeProfile": {
+            "type": "string",
+            "enum": [
+              "full-edge",
+              "hk2-request-shield"
+            ]
+          },
+          "edgeAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ja4",
+                "ja4h",
+                "http2",
+                "header-order",
+                "tls",
+                "request-integrity",
+                "source-ip",
+                "country",
+                "ua-shape"
+              ]
+            }
+          },
+          "edgeNodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "nodeId",
+                "keyId",
+                "status",
+                "activeConnections",
+                "configVersion",
+                "lastSeenAt"
+              ],
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "keyId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "healthy",
+                    "degraded",
+                    "draining",
+                    "stale"
+                  ]
+                },
+                "activeConnections": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "configVersion": {
+                  "type": "string"
+                },
+                "lastSeenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "shadow",
+              "test",
+              "active"
+            ]
+          },
+          "supportedApiVersions": {
+            "type": "array",
+            "minItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "5.1",
+                "5.2",
+                "5.3"
+              ]
+            }
+          },
+          "rollout": {
+            "$ref": "#/components/schemas/RolloutPolicy"
+          },
+          "productionStage": {
+            "type": "string",
+            "const": "production-operable-rollout-control"
+          },
+          "modelStatus": {
+            "type": "string",
+            "const": "heuristic-v0"
+          },
+          "calibrationStatus": {
+            "type": "string",
+            "const": "uncalibrated"
+          },
+          "rolloutControl": {
+            "type": "object",
+            "required": [
+              "auth",
+              "ttlMaxSeconds",
+              "enforceTtlMaxSeconds"
+            ],
+            "properties": {
+              "auth": {
+                "type": "string",
+                "const": "site-secret"
+              },
+              "ttlMaxSeconds": {
+                "type": "integer",
+                "const": 86400
+              },
+              "enforceTtlMaxSeconds": {
+                "type": "integer",
+                "const": 3600
+              }
+            }
+          }
+        }
+      },
+      "EdgeTls": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "alpn": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "ja4": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "ja4h": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "sniHash": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "EdgeHttp": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "enum": [
+              "1.1",
+              "2",
+              "3"
+            ]
+          },
+          "headerCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "headerOrderHash": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "h2SettingsHash": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "h2WindowHash": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "h2PriorityHash": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "EdgeRequestTiming": {
+        "type": "object",
+        "properties": {
+          "connectionMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "tlsHandshakeMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "requestStartOffsetMs": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "EdgeRiskHints": {
+        "type": "object",
+        "properties": {
+          "datacenter": {
+            "type": "boolean"
+          },
+          "proxy": {
+            "type": "boolean"
+          },
+          "tor": {
+            "type": "boolean"
+          },
+          "webFetchShape": {
+            "type": "boolean"
+          },
+          "headlessHeaderProfile": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EdgeContext": {
+        "type": "object",
+        "required": [
+          "nodeId",
+          "region",
+          "sourceIp",
+          "observedAt",
+          "keyId",
+          "timestamp",
+          "nonce",
+          "signature"
+        ],
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "region": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 64
+          },
+          "sourceIp": {
+            "type": "string",
+            "format": "ip"
+          },
+          "asn": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "country": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/EdgeTls"
+          },
+          "http": {
+            "$ref": "#/components/schemas/EdgeHttp"
+          },
+          "timing": {
+            "$ref": "#/components/schemas/EdgeRequestTiming"
+          },
+          "riskHints": {
+            "$ref": "#/components/schemas/EdgeRiskHints"
+          },
+          "resourceGraphScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "keyId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nonce": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 4096
+          }
+        }
+      },
+      "EdgeHeartbeatRequest": {
+        "type": "object",
+        "required": [
+          "edge"
+        ],
+        "properties": {
+          "edge": {
+            "$ref": "#/components/schemas/EdgeContext"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "degraded",
+              "draining"
+            ]
+          },
+          "activeConnections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "configVersion": {
+            "type": "string"
+          }
+        }
+      },
+      "EdgeHeartbeatResponse": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "serverTime",
+          "recommendedHeartbeatSeconds",
+          "policyVersion"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "const": true
+          },
+          "serverTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recommendedHeartbeatSeconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 300
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "configVersion": {
+            "type": "string"
+          }
+        }
+      },
+      "EdgeVerification": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "absent",
+              "invalid",
+              "stale"
+            ]
+          },
+          "nodeId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "keyId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "ageMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Fingerprint": {
+        "type": "object",
+        "required": [
+          "compositeId",
+          "confidence"
+        ],
+        "properties": {
+          "compositeId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "keyProof": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "components": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        }
+      },
+      "ClientContext": {
+        "type": "object",
+        "required": [
+          "timezone",
+          "timezoneOffsetMinutes",
+          "systemLanguage"
+        ],
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "timezoneOffsetMinutes": {
+            "type": "integer",
+            "minimum": -840,
+            "maximum": 840
+          },
+          "systemLanguage": {
+            "type": "string",
+            "maxLength": 35
+          },
+          "languages": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "maxLength": 35
+            }
+          },
+          "selectedLanguage": {
+            "type": "string",
+            "maxLength": 35
+          },
+          "platform": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "webdriver": {
+            "type": "boolean"
+          },
+          "cookiesEnabled": {
+            "type": "boolean"
+          },
+          "screen": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "pixelRatio": {
+                "type": "number"
+              },
+              "colorDepth": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "PointerWindow": {
+        "type": "object",
+        "properties": {
+          "sampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pathLengthPx": {
+            "type": "number",
+            "minimum": 0
+          },
+          "netDisplacementPx": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pathEfficiency": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "speedP10": {
+            "type": "number",
+            "minimum": 0
+          },
+          "speedP50": {
+            "type": "number",
+            "minimum": 0
+          },
+          "speedP90": {
+            "type": "number",
+            "minimum": 0
+          },
+          "accelP50": {
+            "type": "number",
+            "minimum": 0
+          },
+          "accelP90": {
+            "type": "number",
+            "minimum": 0
+          },
+          "jerkP90": {
+            "type": "number",
+            "minimum": 0
+          },
+          "curvatureMean": {
+            "type": "number",
+            "minimum": 0
+          },
+          "directionChanges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pauseCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pauseTotalMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "clickDownP50Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "clickDownP90Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "coalescedRatio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "pointerTypes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mouse",
+                "pen",
+                "touch"
+              ]
+            }
+          }
+        }
+      },
+      "KeyboardWindow": {
+        "type": "object",
+        "properties": {
+          "keyCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "downUpP50Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "downUpP90Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "flightP10Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "flightP50Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "flightP90Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "intervalEntropy": {
+            "type": "number",
+            "minimum": 0
+          },
+          "overlapRatio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "backspaceRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "compositionCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compositionP50Ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pasteRatio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "sampleConfidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "BehaviorWindow": {
+        "type": "object",
+        "required": [
+          "windowStart",
+          "windowEnd",
+          "sampleConfidence"
+        ],
+        "properties": {
+          "windowStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "windowEnd": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pageClass": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "pointer": {
+            "$ref": "#/components/schemas/PointerWindow"
+          },
+          "keyboard": {
+            "$ref": "#/components/schemas/KeyboardWindow"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "focused": {
+            "type": "boolean"
+          },
+          "sampleConfidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "CreateSessionRequest": {
+        "type": "object",
+        "required": [
+          "siteKey",
+          "action",
+          "origin",
+          "fingerprint"
+        ],
+        "properties": {
+          "siteKey": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "origin": {
+            "type": "string",
+            "format": "uri"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "edge": {
+            "$ref": "#/components/schemas/EdgeContext"
+          },
+          "clientContext": {
+            "$ref": "#/components/schemas/ClientContext"
+          },
+          "embed": {
+            "type": "object",
+            "properties": {
+              "backgroundColor": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 240,
+                "maximum": 1200
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 72,
+                "maximum": 1200
+              },
+              "placement": {
+                "type": "string",
+                "enum": [
+                  "inline",
+                  "modal",
+                  "sidebar",
+                  "fullscreen"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "CreateSessionResponse": {
+        "type": "object",
+        "required": [
+          "apiVersion",
+          "sessionId",
+          "expiresAt",
+          "telemetry",
+          "policy"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "policy": {
+            "type": "object",
+            "required": [
+              "version",
+              "observeThreshold",
+              "challengeThreshold",
+              "minimumChallengeSteps",
+              "rolloutMode"
+            ],
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "observeThreshold": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "challengeThreshold": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "minimumChallengeSteps": {
+                "type": "integer",
+                "minimum": 3,
+                "maximum": 8
+              },
+              "rolloutMode": {
+                "$ref": "#/components/schemas/RolloutMode"
+              }
+            }
+          },
+          "telemetry": {
+            "type": "object",
+            "required": [
+              "endpoint",
+              "batchMs",
+              "maxWindowMs"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "const": "/v5/telemetry"
+              },
+              "batchMs": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 30000
+              },
+              "maxWindowMs": {
+                "type": "integer",
+                "minimum": 30000,
+                "maximum": 120000
+              }
+            }
+          },
+          "apiVersion": {
+            "type": "string",
+            "const": "5.3"
+          }
+        }
+      },
+      "TelemetryRequest": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "sequence",
+          "window"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "window": {
+            "$ref": "#/components/schemas/BehaviorWindow"
+          }
+        }
+      },
+      "TelemetryResponse": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "nextSequence"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "const": true
+          },
+          "nextSequence": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "RequestContext": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "navigation": {
+            "type": "boolean"
+          },
+          "protectedAction": {
+            "type": "boolean"
+          },
+          "resourceGraphScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "webFetchSuspect": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssessRequest": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "siteKey",
+          "action",
+          "requestContext"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "siteKey": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "requestContext": {
+            "$ref": "#/components/schemas/RequestContext"
+          },
+          "edge": {
+            "$ref": "#/components/schemas/EdgeContext"
+          },
+          "behaviorWindowIds": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ScoreSet": {
+        "type": "object",
+        "required": [
+          "behaviorNaturalness",
+          "challengeConsistency",
+          "trajectoryMatch",
+          "confidence"
+        ],
+        "properties": {
+          "behaviorNaturalness": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "challengeConsistency": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "trajectoryMatch": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "AssessResponse": {
+        "type": "object",
+        "required": [
+          "apiVersion",
+          "decision",
+          "riskScore",
+          "trustScore",
+          "band",
+          "minimumSteps",
+          "recommendedSteps",
+          "policyVersion",
+          "reasonCodes",
+          "scores",
+          "observedDecision",
+          "rollout"
+        ],
+        "properties": {
+          "apiVersion": {
+            "type": "string",
+            "const": "5.3"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "riskScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "trustScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "band": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "minimumSteps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "recommendedSteps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "reasonCodes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "scores": {
+            "$ref": "#/components/schemas/ScoreSet"
+          },
+          "edgeVerification": {
+            "$ref": "#/components/schemas/EdgeVerification"
+          },
+          "challenge": {
+            "$ref": "#/components/schemas/Challenge"
+          },
+          "clearanceToken": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedDecision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "rollout": {
+            "$ref": "#/components/schemas/RolloutDescriptor"
+          }
+        }
+      },
+      "Decision": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "observe",
+          "challenge",
+          "deny_redirect",
+          "blocked"
+        ]
+      },
+      "Challenge": {
+        "type": "object",
+        "required": [
+          "challengeId",
+          "sessionId",
+          "type",
+          "step",
+          "totalSteps",
+          "expiresAt",
+          "prompt"
+        ],
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "inverse_occlusion",
+              "grid_select",
+              "motion_drag",
+              "audio_sequence",
+              "calculation",
+              "key_pointer",
+              "pattern_memory",
+              "count_flash",
+              "market_trade",
+              "human_check",
+              "rotate_align",
+              "semantic_pick",
+              "turnstile",
+              "hand_motion",
+              "speech_wave"
+            ]
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "totalSteps": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 8
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "gateUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "VerifyRequest": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "selectedIndices": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "holdMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "distance": {
+            "type": "number",
+            "minimum": 0
+          },
+          "dwellMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 900000
+          },
+          "turnstileToken": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "challengeBehavior": {
+            "type": "object",
+            "properties": {
+              "pointer": {
+                "$ref": "#/components/schemas/PointerWindow"
+              },
+              "keyboard": {
+                "$ref": "#/components/schemas/KeyboardWindow"
+              },
+              "firstActionDelayMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "revisionCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sampleConfidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        }
+      },
+      "StepResult": {
+        "type": "object",
+        "required": [
+          "stepPassed",
+          "nextChallenge",
+          "step",
+          "totalSteps"
+        ],
+        "properties": {
+          "stepPassed": {
+            "type": "boolean",
+            "const": true
+          },
+          "nextChallenge": {
+            "$ref": "#/components/schemas/Challenge"
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "totalSteps": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 8
+          }
+        }
+      },
+      "VerificationResult": {
+        "type": "object",
+        "required": [
+          "decision",
+          "token",
+          "expiresAt",
+          "scores",
+          "policyVersion"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "challenge",
+              "blocked"
+            ]
+          },
+          "token": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scores": {
+            "$ref": "#/components/schemas/ScoreSet"
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "incident": {
+            "$ref": "#/components/schemas/Incident"
+          }
+        }
+      },
+      "ClearanceCheckRequest": {
+        "type": "object",
+        "required": [
+          "siteKey",
+          "action",
+          "fingerprint",
+          "requestContext"
+        ],
+        "properties": {
+          "siteKey": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "clearanceToken": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "edge": {
+            "$ref": "#/components/schemas/EdgeContext"
+          },
+          "requestContext": {
+            "$ref": "#/components/schemas/RequestContext"
+          }
+        }
+      },
+      "ClearanceCheckResponse": {
+        "type": "object",
+        "required": [
+          "decision",
+          "reasonCodes",
+          "policyVersion"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "reasonCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "gateUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "incident": {
+            "$ref": "#/components/schemas/Incident"
+          }
+        }
+      },
+      "SiteverifyRequest": {
+        "type": "object",
+        "required": [
+          "secret",
+          "response",
+          "action"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "response": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "remoteIp": {
+            "type": "string",
+            "format": "ip"
+          }
+        }
+      },
+      "SiteverifyResponse": {
+        "type": "object",
+        "required": [
+          "verified",
+          "decision",
+          "assuranceLevel",
+          "policyVersion"
+        ],
+        "properties": {
+          "verified": {
+            "type": "boolean"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "assuranceLevel": {
+            "type": "string",
+            "enum": [
+              "A1",
+              "A2",
+              "A3"
+            ]
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "riskBand": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "trustBand": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "reasonCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Incident": {
+        "type": "object",
+        "required": [
+          "incidentId",
+          "status",
+          "createdAt",
+          "reasonCodes"
+        ],
+        "properties": {
+          "incidentId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "observing",
+              "challenge_required",
+              "blocked",
+              "appealed",
+              "released",
+              "expired"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasonCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appealAvailable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AppealRequest": {
+        "type": "object",
+        "required": [
+          "incidentId",
+          "message"
+        ],
+        "properties": {
+          "incidentId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 320
+          },
+          "message": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 4000
+          }
+        }
+      },
+      "AppealResponse": {
+        "type": "object",
+        "required": [
+          "appealId",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "appealId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "under_review",
+              "accepted",
+              "rejected"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "required_version": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "RolloutMode": {
+        "type": "string",
+        "enum": [
+          "off",
+          "shadow",
+          "challenge",
+          "enforce"
+        ]
+      },
+      "RolloutPolicy": {
+        "type": "object",
+        "required": [
+          "default",
+          "bySite"
+        ],
+        "properties": {
+          "default": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "bySite": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RolloutMode"
+            }
+          }
+        }
+      },
+      "RolloutDescriptor": {
+        "type": "object",
+        "required": [
+          "mode",
+          "shadow",
+          "enforced"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "shadow": {
+            "type": "boolean"
+          },
+          "enforced": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MetricsSummaryRequest": {
+        "type": "object",
+        "required": [
+          "siteKey"
+        ],
+        "properties": {
+          "siteKey": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MetricsBreakdown": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "MetricsSummaryResponse": {
+        "type": "object",
+        "required": [
+          "apiVersion",
+          "siteKey",
+          "window",
+          "rolloutMode",
+          "total",
+          "observedDecisions",
+          "effectiveDecisions",
+          "rolloutModes",
+          "challenges",
+          "averages",
+          "rolloutSource",
+          "latestRolloutChange"
+        ],
+        "properties": {
+          "apiVersion": {
+            "type": "string",
+            "const": "5.3"
+          },
+          "siteKey": {
+            "type": "string"
+          },
+          "window": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "rolloutMode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observedDecisions": {
+            "$ref": "#/components/schemas/MetricsBreakdown"
+          },
+          "effectiveDecisions": {
+            "$ref": "#/components/schemas/MetricsBreakdown"
+          },
+          "rolloutModes": {
+            "$ref": "#/components/schemas/MetricsBreakdown"
+          },
+          "challenges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "averages": {
+            "type": "object",
+            "required": [
+              "riskScore",
+              "trustScore",
+              "bns",
+              "cacs",
+              "ctms",
+              "confidence"
+            ],
+            "properties": {
+              "riskScore": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "trustScore": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "bns": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "cacs": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "ctms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "rolloutSource": {
+            "$ref": "#/components/schemas/RolloutSource"
+          },
+          "latestRolloutChange": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RolloutEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReadinessResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "database",
+          "rolloutDefault"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ready"
+          },
+          "database": {
+            "type": "string",
+            "const": "ok"
+          },
+          "rolloutDefault": {
+            "$ref": "#/components/schemas/RolloutMode"
+          }
+        }
+      },
+      "RolloutSource": {
+        "type": "string",
+        "enum": [
+          "environment",
+          "override"
+        ]
+      },
+      "RolloutOverride": {
+        "type": "object",
+        "required": [
+          "siteKey",
+          "mode",
+          "updatedAt",
+          "updatedBy",
+          "reason",
+          "expiresAt"
+        ],
+        "properties": {
+          "siteKey": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedBy": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RolloutEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "siteKey",
+          "previousMode",
+          "mode",
+          "actor",
+          "reason",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "siteKey": {
+            "type": "string"
+          },
+          "previousMode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "shadow",
+              "challenge",
+              "enforce",
+              "environment"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RolloutStatusResponse": {
+        "type": "object",
+        "required": [
+          "apiVersion",
+          "siteKey",
+          "mode",
+          "source",
+          "environmentMode",
+          "override",
+          "latestChange"
+        ],
+        "properties": {
+          "apiVersion": {
+            "type": "string",
+            "const": "5.3"
+          },
+          "siteKey": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RolloutSource"
+          },
+          "environmentMode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "override": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RolloutOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestChange": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RolloutEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RolloutUpdateRequest": {
+        "type": "object",
+        "required": [
+          "mode",
+          "ttlSeconds",
+          "reason"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/RolloutMode"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 86400
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 500
+          },
+          "confirm": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "RolloutResetRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 500
+          }
+        }
+      }
+    }
+  }
+}

@@ -108,7 +108,7 @@ function proofHeaders(input: {
   );
 }
 
-describe("v5.2 HK2 shield", () => {
+describe("v5.3 HK2 shield", () => {
   it("injects a signed edge context into JSON bodies", () => {
     const edge = buildEdgeContext({
       nodeId: "edge-hk2-01",
@@ -175,7 +175,7 @@ describe("v5.2 HK2 shield", () => {
       host,
       "x-forwarded-host": host,
       "x-forwarded-proto": "https",
-      "x-oxygen-challenge-api-version": "5.2",
+      "x-oxygen-challenge-api-version": "5.3",
     };
     try {
       const missing = await built.app.inject({
@@ -228,7 +228,7 @@ describe("v5.2 HK2 shield", () => {
       host,
       "x-forwarded-host": host,
       "x-forwarded-proto": "https",
-      "x-oxygen-challenge-api-version": "5.2",
+      "x-oxygen-challenge-api-version": "5.3",
     };
     const cases = [
       {

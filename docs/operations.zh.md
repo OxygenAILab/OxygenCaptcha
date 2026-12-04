@@ -21,20 +21,20 @@
 | `OXYGENACCOUNT_ISSUER` | 开放平台 | `https://account.oxygenai.top` | OxygenAccount OIDC issuer |
 | `OXYGENACCOUNT_CLIENT_ID` | 开放平台 | - | OAuth client id |
 | `OXYGENACCOUNT_CLIENT_SECRET` | 开放平台 | - | OAuth client secret |
-| `OXY_V5_ENABLED` | v5.2 | `true` | 开启 v5.2 路由；未开启时 v1/v2/v4 不受影响 |
-| `OXY_V5_PUBLIC_ORIGIN` | v5.2 | `https://v5-captcha.oxygenai.top` | v5.2 对外或隔离测试入口 |
-| `OXY_V5_DATABASE_FILE` | v5.2 | `.data/v5.sqlite` | v5.2 单节点持久层；多实例前必须迁移到 PostgreSQL/Redis 组合 |
-| `OXY_V5_CLEARANCE_SECRET` | v5.2 生产 | - | 至少 32 字节，签 clearance token |
+| `OXY_V5_ENABLED` | v5.3 | `true` | 开启 v5.3 路由；未开启时 v1/v2/v4 不受影响 |
+| `OXY_V5_PUBLIC_ORIGIN` | v5.3 | `https://v5-captcha.oxygenai.top` | v5.3 对外或隔离测试入口 |
+| `OXY_V5_DATABASE_FILE` | v5.3 | `.data/v5.sqlite` | v5.3 单节点持久层；多实例前必须迁移到 PostgreSQL/Redis 组合 |
+| `OXY_V5_CLEARANCE_SECRET` | v5.3 生产 | - | 至少 32 字节，签 clearance token |
 | `OXY_V5_AUDIT_RETENTION_DAYS` | 否 | `30` | assessment/审计保留天数；行为遥测窗口单独按 90 秒清理 |
 | `OXY_V5_ROLLOUT_MODE` | 否 | `shadow` | 全局 `off/shadow/challenge/enforce`；生产默认 `shadow` |
 | `OXY_V5_ROLLOUT_JSON` | 否 | `{}` | 按 site key 覆盖 rollout mode 的 JSON 对象 |
-| `OXY_V5_EDGE_KEYS_JSON` | v5.2 边缘 | JSON | `keyId -> {nodeId, publicKey, status}` registry |
-| `OXY_V5_EDGE_REQUIRED` | v5.2 | `false`（隔离测试）/`true`（边缘验收） | 缺少 EdgeContext 时是否拒绝；显式提交无效边缘签名始终 fail-closed |
-| `OXY_V5_SHIELD_REQUIRED` | v5.2 full protection | `true` | 要求除 meta/siteverify 外的 v5 请求携带有效请求级 ShieldProof |
-| `OXY_V5_BAN_ENABLED` | v5.2 | `false`（灰度前） | 是否允许阶梯封禁 |
-| `OXY_V5_BAN_LADDER_SECONDS` | v5.2 | `1800,3600,21600,...,315360000` | 30 分钟到 3650 天阶梯 |
-| `OXY_V5_TEST_MODE` | v5.2 隔离 | `true` | 固定测试题型；生产必须关闭 |
-| `OXY_V5_TEST_CHALLENGE_TYPES` | v5.2 隔离 | `human_check,semantic_pick,rotate_align` | 仅测试模式读取 |
+| `OXY_V5_EDGE_KEYS_JSON` | v5.3 边缘 | JSON | `keyId -> {nodeId, publicKey, status}` registry |
+| `OXY_V5_EDGE_REQUIRED` | v5.3 | `false`（隔离测试）/`true`（边缘验收） | 缺少 EdgeContext 时是否拒绝；显式提交无效边缘签名始终 fail-closed |
+| `OXY_V5_SHIELD_REQUIRED` | v5.3 full protection | `true` | 要求除 meta/siteverify 外的 v5 请求携带有效请求级 ShieldProof |
+| `OXY_V5_BAN_ENABLED` | v5.3 | `false`（灰度前） | 是否允许阶梯封禁 |
+| `OXY_V5_BAN_LADDER_SECONDS` | v5.3 | `1800,3600,21600,...,315360000` | 30 分钟到 3650 天阶梯 |
+| `OXY_V5_TEST_MODE` | v5.3 隔离 | `true` | 固定测试题型；生产必须关闭 |
+| `OXY_V5_TEST_CHALLENGE_TYPES` | v5.3 隔离 | `human_check,semantic_pick,rotate_align` | 仅测试模式读取 |
 
 `OXY_SITES_JSON` 的 secret 只放在服务器环境，不写进仓库或前端。
 当前公共演示 key 的 secret 与 token seed 已登记在
@@ -88,12 +88,12 @@ systemctl enable --now oxygenchallenge
 systemctl status oxygenchallenge
 ```
 
-v5.2 隔离测试使用独立单元和端口，不覆盖现有 `oxygenchallenge`：
+v5.3 隔离测试使用独立单元和端口，不覆盖现有 `oxygenchallenge`：
 
 ```bash
 systemctl status oxygenchallenge-v5-test
 curl -fsS http://127.0.0.1:8795/healthz
-curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.2' \
+curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.3' \
   http://127.0.0.1:8795/v5/meta
 ```
 
@@ -111,12 +111,12 @@ Universal SSL 只覆盖一级 `*.oxygenai.top`，因此不能直接用二级
 `v5.captcha.oxygenai.top` 做公网测试；当前一级测试入口是
 `v5-captcha.oxygenai.top`，独立反向代理到 `127.0.0.1:8795`。
 
-## v5.2 边缘签名烟测
+## v5.3 边缘签名烟测
 
 边缘签名请求必须同时发送：
 
 ```text
-X-Oxygen-Challenge-API-Version: 5.2
+X-Oxygen-Challenge-API-Version: 5.3
 X-OC-Edge-Key-Id
 X-OC-Edge-Timestamp
 X-OC-Edge-Nonce
@@ -153,7 +153,7 @@ npm run test:v5:shield-acceptance
 
 `test:v5:shield-acceptance` 会验证公网 health/readiness、无盾直连拒绝、HK2 公网 IP
 拒绝、非法 JSON、404 透传和 80 请求突发限速，并把结构化结果写入
-`_devdocs/evidence/v5.2/v5.2-hk2-shield-acceptance.json`。
+`_devdocs/evidence/v5.3/v5.3-hk2-shield-acceptance.json`。
 
 本地盾层故障回归覆盖错误 ingress、缺失客户端 IP、错误 Host、非法 JSON、超限请求体
 和上游不可用：
@@ -173,7 +173,7 @@ python scripts/v5_shield_soak.py
 
 ## 生产中央侧上线
 
-不依赖独立边缘节点的 v5.2 中央能力可以通过以下脚本上线到现有
+不依赖独立边缘节点的 v5.3 中央能力可以通过以下脚本上线到现有
 `oxygenchallenge.service`。脚本会备份 `.env` 与 `dist`，启动失败自动回滚：
 
 ```powershell
@@ -215,9 +215,17 @@ curl -fsS http://127.0.0.1:8791/healthz
 curl -fsS http://127.0.0.1:8791/v5/readyz
 ```
 
+站点 secret 的 rollout 控制：
+
+```powershell
+curl.exe -H "X-Oxygen-Challenge-API-Version: 5.3" `
+  -H "X-OC-Site-Secret: <site secret>" `
+  https://captcha.oxygenai.top/v5/rollout/oc_example
+```
+
 ## 扩容
 
-当前 v5.2 是单节点 SQLite 生产化：session、assessment、token、challenge snapshot、
+当前 v5.3 是单节点 SQLite 生产化：session、assessment、token、challenge snapshot、
 nonce、incident、ban 和灰度指标已持久化，旧版 v1/v2/v4 的短期 Challenge 状态仍在
 单进程内存。扩展为多实例前，必须把 v1/v2/v4 内存状态、v5 共享状态与 token replay
 原子消费迁移到 Redis/Valkey + PostgreSQL，并完成故障切换演练。

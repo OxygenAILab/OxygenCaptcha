@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { ChallengeSessionSnapshot } from "../challenge.js";
-import type { BehaviorWindow } from "../types.js";
+import type { BehaviorWindow, V5RolloutMode } from "../types.js";
 import type { EdgeVerification } from "./edge.js";
 
 export type V5SessionRecord = {
@@ -137,6 +138,26 @@ export type V5MetricsSummary = {
     ctms: number;
     confidence: number;
   };
+};
+
+export type V5RolloutOverrideRecord = {
+  siteKey: string;
+  mode: V5RolloutMode;
+  updatedAt: number;
+  updatedBy: string;
+  reason: string;
+  expiresAt: number;
+};
+
+export type V5RolloutEventRecord = {
+  id: string;
+  siteKey: string;
+  previousMode: V5RolloutMode;
+  mode: V5RolloutMode | "environment";
+  actor: string;
+  reason: string;
+  createdAt: number;
+  expiresAt?: number;
 };
 
 export class V5Store {
@@ -276,6 +297,28 @@ export class V5Store {
       );
       CREATE INDEX IF NOT EXISTS v5_legacy_token_consumptions_expires_idx
         ON v5_legacy_token_consumptions(expires_at);
+      CREATE TABLE IF NOT EXISTS v5_rollout_overrides (
+        site_key TEXT PRIMARY KEY,
+        mode TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS v5_rollout_overrides_expires_idx
+        ON v5_rollout_overrides(expires_at);
+      CREATE TABLE IF NOT EXISTS v5_rollout_events (
+        id TEXT PRIMARY KEY,
+        site_key TEXT NOT NULL,
+        previous_mode TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS v5_rollout_events_site_idx
+        ON v5_rollout_events(site_key, created_at);
       CREATE INDEX IF NOT EXISTS v5_assessments_session_idx
         ON v5_assessments(session_id);
       CREATE INDEX IF NOT EXISTS v5_assessments_expires_idx
@@ -693,6 +736,170 @@ export class V5Store {
     ).run(sessionId);
   }
 
+  getRolloutOverride(siteKey: string): V5RolloutOverrideRecord | undefined {
+    const now = Date.now();
+    const row = this.statement(
+      "getRolloutOverride",
+      `SELECT site_key, mode, updated_at, updated_by, reason, expires_at
+       FROM v5_rollout_overrides
+       WHERE site_key = ? AND expires_at > ?`,
+    ).get(siteKey, now) as
+      | {
+          site_key: string;
+          mode: V5RolloutMode;
+          updated_at: number;
+          updated_by: string;
+          reason: string;
+          expires_at: number;
+        }
+      | undefined;
+    if (!row) {
+      this.statement(
+        "deleteExpiredRolloutOverride",
+        `DELETE FROM v5_rollout_overrides WHERE site_key = ? AND expires_at <= ?`,
+      ).run(siteKey, now);
+      return undefined;
+    }
+    return {
+      siteKey: row.site_key,
+      mode: row.mode,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by,
+      reason: row.reason,
+      expiresAt: row.expires_at,
+    };
+  }
+
+  setRolloutOverride(input: {
+    siteKey: string;
+    previousMode: V5RolloutMode;
+    mode: V5RolloutMode;
+    actor: string;
+    reason: string;
+    expiresAt: number;
+  }): V5RolloutOverrideRecord {
+    const now = Date.now();
+    const eventId = `ore_${randomUUID()}`;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.statement(
+        "upsertRolloutOverride",
+        `INSERT INTO v5_rollout_overrides
+         (site_key, mode, updated_at, updated_by, reason, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(site_key) DO UPDATE SET
+           mode = excluded.mode,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by,
+           reason = excluded.reason,
+           expires_at = excluded.expires_at`,
+      ).run(
+        input.siteKey,
+        input.mode,
+        now,
+        input.actor,
+        input.reason,
+        input.expiresAt,
+      );
+      this.statement(
+        "createRolloutEvent",
+        `INSERT INTO v5_rollout_events
+         (id, site_key, previous_mode, mode, actor, reason, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        eventId,
+        input.siteKey,
+        input.previousMode,
+        input.mode,
+        input.actor,
+        input.reason,
+        now,
+        now + 365 * 86_400_000,
+      );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return {
+      siteKey: input.siteKey,
+      mode: input.mode,
+      updatedAt: now,
+      updatedBy: input.actor,
+      reason: input.reason,
+      expiresAt: input.expiresAt,
+    };
+  }
+
+  clearRolloutOverride(input: {
+    siteKey: string;
+    previousMode: V5RolloutMode;
+    actor: string;
+    reason: string;
+  }): void {
+    const now = Date.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.statement(
+        "deleteRolloutOverride",
+        `DELETE FROM v5_rollout_overrides WHERE site_key = ?`,
+      ).run(input.siteKey);
+      this.statement(
+        "createRolloutEvent",
+        `INSERT INTO v5_rollout_events
+         (id, site_key, previous_mode, mode, actor, reason, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        `ore_${randomUUID()}`,
+        input.siteKey,
+        input.previousMode,
+        "environment",
+        input.actor,
+        input.reason,
+        now,
+        now + 365 * 86_400_000,
+      );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  latestRolloutEvent(siteKey: string): V5RolloutEventRecord | undefined {
+    const row = this.statement(
+      "latestRolloutEvent",
+      `SELECT id, site_key, previous_mode, mode, actor, reason, created_at, expires_at
+       FROM v5_rollout_events
+       WHERE site_key = ? AND (expires_at IS NULL OR expires_at > ?)
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    ).get(siteKey, Date.now()) as
+      | {
+          id: string;
+          site_key: string;
+          previous_mode: V5RolloutMode;
+          mode: V5RolloutMode | "environment";
+          actor: string;
+          reason: string;
+          created_at: number;
+          expires_at: number | null;
+        }
+      | undefined;
+    return row
+      ? {
+          id: row.id,
+          siteKey: row.site_key,
+          previousMode: row.previous_mode,
+          mode: row.mode,
+          actor: row.actor,
+          reason: row.reason,
+          createdAt: row.created_at,
+          ...(row.expires_at ? { expiresAt: row.expires_at } : {}),
+        }
+      : undefined;
+  }
+
   assessmentMetrics(
     siteKey: string,
     since: number,
@@ -921,6 +1128,14 @@ export class V5Store {
     this.statement(
       "cleanupLegacyTokens",
       `DELETE FROM v5_legacy_token_consumptions WHERE expires_at <= ?`,
+    ).run(now);
+    this.statement(
+      "cleanupRolloutOverrides",
+      `DELETE FROM v5_rollout_overrides WHERE expires_at <= ?`,
+    ).run(now);
+    this.statement(
+      "cleanupRolloutEvents",
+      `DELETE FROM v5_rollout_events WHERE expires_at <= ?`,
     ).run(now);
   }
 

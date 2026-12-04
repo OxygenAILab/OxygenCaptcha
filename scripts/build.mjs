@@ -3,6 +3,7 @@ import { cp, mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 await import("./generate-openapi-v5.2.mjs");
+await import("./generate-openapi-v5.3.mjs");
 
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(root, "dist");

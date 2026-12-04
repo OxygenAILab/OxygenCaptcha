@@ -69,7 +69,7 @@ const DOCUMENTS = {
         {
           title: "5. 保存期限",
           paragraphs: [
-            "v1/v2/v4 的短期挑战状态保存在进程内存中，并会在成功完成、失败次数耗尽或过期后移除。v5.2 的会话、挑战快照、一次性 token 消费、incident 与 assessment 审计记录保存在 SQLite；未完成挑战和令牌按短期有效期清理，assessment/审计记录默认最长保留 30 天，派生行为遥测窗口约 90 秒后删除。验证令牌通常在两分钟内有效；令牌消费记录仅保留防止重放所需的时间。",
+            "v1/v2/v4 的短期挑战状态保存在进程内存中，并会在成功完成、失败次数耗尽或过期后移除。v5.3 的会话、挑战快照、一次性 token 消费、incident、assessment 审计记录与在线 rollout 事件保存在 SQLite；未完成挑战和令牌按短期有效期清理，assessment/审计记录默认最长保留 30 天，派生行为遥测窗口约 90 秒后删除。验证令牌通常在两分钟内有效；令牌消费记录仅保留防止重放所需的时间。",
             "开放平台应用、origin/action 配置和开发 IP 免验证规则会保留到你删除应用、规则到期、账户终止或为安全与法律目的需要保留的期间。开发 IP 规则最长 179 分钟。",
             "安全日志、限流和审计记录按运维与安全所需保留，并受基础设施日志轮转设置约束。发生安全事件、争议或法律保留义务时，相关记录可能保留更长时间。",
             "我们不会仅为未来通用 AI 训练而保留验证挑战答案或原始音视频内容。",
@@ -309,7 +309,7 @@ const DOCUMENTS = {
         {
           title: "5. Retention",
           paragraphs: [
-            "v1/v2/v4 short-lived challenge state is held in process memory and is removed after successful completion, exhaustion of attempts, or expiration. v5.2 sessions, challenge snapshots, one-time token consumption, incidents, and assessment audit records are stored in SQLite. Uncompleted challenges and tokens are removed through short-lived expiration; assessment and audit records are retained for up to 30 days by default, while derived behavior telemetry windows are deleted after approximately 90 seconds. Verification tokens generally remain valid for two minutes, and replay records are retained only as long as needed to prevent reuse.",
+            "v1/v2/v4 short-lived challenge state is held in process memory and is removed after successful completion, exhaustion of attempts, or expiration. v5.3 sessions, challenge snapshots, one-time token consumption, incidents, assessment audit records, and online rollout events are stored in SQLite. Uncompleted challenges and tokens are removed through short-lived expiration; assessment and audit records are retained for up to 30 days by default, while derived behavior telemetry windows are deleted after approximately 90 seconds. Verification tokens generally remain valid for two minutes, and replay records are retained only as long as needed to prevent reuse.",
             "Open Platform applications, origin/action configuration, and development IP bypass rules remain until you delete the application, a rule expires, the account is terminated, or security or legal needs require retention. Development IP rules may not exceed 179 minutes.",
             "Security, rate-limit, and audit logs are kept as needed for operations and security and are subject to infrastructure log rotation. Records may be retained longer during an incident, dispute, or legal hold.",
             "We do not retain challenge answers or raw audio/video merely for general future AI training.",

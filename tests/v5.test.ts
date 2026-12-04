@@ -100,7 +100,7 @@ function contentDigest(rawBody: string | Buffer): string {
 function browserHeaders(
   edge?: EdgeContext,
   rawBody?: string | Buffer,
-  apiVersion = "5.2",
+  apiVersion = "5.3",
 ): Record<string, string> {
   const unique = randomBytes(12).toString("base64url");
   return {
@@ -317,7 +317,7 @@ async function createSession(
     webdriver: false,
     cookiesEnabled: true,
   },
-  apiVersion = "5.2",
+  apiVersion = "5.3",
 ) {
   const payload = JSON.stringify({
     siteKey: "oc_v5_test",
@@ -394,17 +394,17 @@ async function solveV5Challenge(
   throw new Error("Challenge did not finish");
 }
 
-describe("v5.2 API", () => {
-  it("exposes v5.2 metadata while accepting v5.1 during migration", async () => {
+describe("v5.3 API", () => {
+  it("exposes v5.3 metadata while accepting v5.1 and v5.2 during migration", async () => {
     const built = await buildApp({ config: makeConfig(), logger: false });
     try {
       const meta = await built.app.inject({ method: "GET", url: "/v5/meta" });
       expect(meta.statusCode).toBe(200);
       expect(meta.json()).toMatchObject({
-        apiVersion: "5.2",
+        apiVersion: "5.3",
         apiMajor: 5,
-        apiMinor: 2,
-        supportedApiVersions: ["5.1", "5.2"],
+        apiMinor: 3,
+        supportedApiVersions: ["5.1", "5.2", "5.3"],
         modelStatus: "heuristic-v0",
         calibrationStatus: "uncalibrated",
         rollout: {
@@ -431,18 +431,29 @@ describe("v5.2 API", () => {
       expect(missing.statusCode).toBe(426);
       expect(missing.json()).toMatchObject({
         error: "api_version_required",
-        required_version: "5.2",
-        supported_versions: ["5.1", "5.2"],
+        required_version: "5.3",
+        supported_versions: ["5.1", "5.2", "5.3"],
       });
       const legacy = await createSession(built, edgeContext(), undefined, "5.1");
       expect(legacy.statusCode).toBe(201);
       expect(legacy.json()).toMatchObject({
-        apiVersion: "5.2",
+        apiVersion: "5.3",
+        policy: { rolloutMode: "enforce" },
+      });
+      const legacy52 = await createSession(
+        built,
+        edgeContext(),
+        undefined,
+        "5.2",
+      );
+      expect(legacy52.statusCode).toBe(201);
+      expect(legacy52.json()).toMatchObject({
+        apiVersion: "5.3",
         policy: { rolloutMode: "enforce" },
       });
       const docs = await built.app.inject({ method: "GET", url: "/docs/v5" });
       expect(docs.statusCode).toBe(200);
-      expect(docs.body).toContain("v5.2 风险协同 API");
+      expect(docs.body).toContain("v5.3 风险协同 API");
       expect(docs.body).toContain("Content-Digest");
     } finally {
       await built.app.close();
@@ -678,7 +689,7 @@ describe("v5.2 API", () => {
       });
       expect(assessed.statusCode).toBe(200);
       expect(assessed.json()).toMatchObject({
-        apiVersion: "5.2",
+        apiVersion: "5.3",
         decision: "allow",
         observedDecision: "allow",
         rollout: {
@@ -802,7 +813,7 @@ describe("v5.2 API", () => {
       });
       expect(assessed.statusCode).toBe(200);
       expect(assessed.json()).toMatchObject({
-        apiVersion: "5.2",
+        apiVersion: "5.3",
         decision: "observe",
         observedDecision: "challenge",
         rollout: {
@@ -825,7 +836,7 @@ describe("v5.2 API", () => {
       });
       expect(metrics.statusCode).toBe(200);
       expect(metrics.json()).toMatchObject({
-        apiVersion: "5.2",
+        apiVersion: "5.3",
         siteKey: "oc_v5_test",
         rolloutMode: "shadow",
         total: 1,
@@ -893,6 +904,140 @@ describe("v5.2 API", () => {
     }
   });
 
+  it("persists and audits per-site rollout overrides with safe reset", async () => {
+    const config = makeConfig({ rolloutDefault: "enforce" });
+    let first: Awaited<ReturnType<typeof buildApp>> | undefined;
+    let second: Awaited<ReturnType<typeof buildApp>> | undefined;
+    try {
+      first = await buildApp({ config, logger: false });
+      const authHeaders = {
+        ...browserHeaders(),
+        "x-oc-site-secret": "oc_v5_test_secret_value",
+        "x-oc-operator": "test-operator",
+      };
+      const initial = await first.app.inject({
+        method: "GET",
+        url: "/v5/rollout/oc_v5_test",
+        headers: authHeaders,
+      });
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json()).toMatchObject({
+        apiVersion: "5.3",
+        siteKey: "oc_v5_test",
+        mode: "enforce",
+        source: "environment",
+      });
+
+      const unconfirmed = await first.app.inject({
+        method: "PUT",
+        url: "/v5/rollout/oc_v5_test",
+        headers: authHeaders,
+        payload: {
+          mode: "enforce",
+          ttlSeconds: 600,
+          reason: "unconfirmed enforce window",
+        },
+      });
+      expect(unconfirmed.statusCode).toBe(409);
+      expect(unconfirmed.json()).toMatchObject({
+        error: "ROLLOUT_CONFIRMATION_REQUIRED",
+      });
+
+      const excessiveEnforce = await first.app.inject({
+        method: "PUT",
+        url: "/v5/rollout/oc_v5_test",
+        headers: authHeaders,
+        payload: {
+          mode: "enforce",
+          ttlSeconds: 3_601,
+          reason: "excessive enforce window",
+          confirm: true,
+        },
+      });
+      expect(excessiveEnforce.statusCode).toBe(400);
+      expect(excessiveEnforce.json()).toMatchObject({
+        error: "ROLLOUT_TTL_TOO_LONG",
+      });
+
+      const updated = await first.app.inject({
+        method: "PUT",
+        url: "/v5/rollout/oc_v5_test",
+        headers: authHeaders,
+        payload: {
+          mode: "shadow",
+          ttlSeconds: 600,
+          reason: "shadow calibration window",
+        },
+      });
+      expect(updated.statusCode).toBe(200);
+      expect(updated.json()).toMatchObject({
+        mode: "shadow",
+        source: "override",
+        override: {
+          mode: "shadow",
+          updatedBy: "test-operator",
+          reason: "shadow calibration window",
+        },
+        latestChange: { mode: "shadow", actor: "test-operator" },
+      });
+
+      const session = await createSession(first);
+      expect(session.statusCode).toBe(201);
+      expect(session.json()).toMatchObject({
+        policy: { rolloutMode: "shadow" },
+      });
+
+      const metrics = await first.app.inject({
+        method: "POST",
+        url: "/v5/metrics/summary",
+        headers: authHeaders,
+        payload: { siteKey: "oc_v5_test" },
+      });
+      expect(metrics.statusCode).toBe(200);
+      expect(metrics.json()).toMatchObject({
+        rolloutMode: "shadow",
+        rolloutSource: "override",
+        latestRolloutChange: { mode: "shadow" },
+      });
+
+      await first.app.close();
+      first = undefined;
+      second = await buildApp({ config, logger: false });
+      const persisted = await second.app.inject({
+        method: "GET",
+        url: "/v5/rollout/oc_v5_test",
+        headers: authHeaders,
+      });
+      expect(persisted.json()).toMatchObject({
+        mode: "shadow",
+        source: "override",
+      });
+
+      const reset = await second.app.inject({
+        method: "DELETE",
+        url: "/v5/rollout/oc_v5_test",
+        headers: authHeaders,
+        payload: { reason: "return to environment default" },
+      });
+      expect(reset.statusCode).toBe(200);
+      expect(reset.json()).toMatchObject({
+        mode: "enforce",
+        source: "environment",
+        override: null,
+      });
+
+      const unauthorized = await second.app.inject({
+        method: "GET",
+        url: "/v5/rollout/oc_v5_test",
+        headers: browserHeaders(),
+      });
+      expect(unauthorized.statusCode).toBe(401);
+    } finally {
+      await first?.app.close();
+      await second?.app.close();
+    }
+  });
+
   it("continues persisted challenges after restart and verifies the token after another restart", async () => {
     const config = makeConfig({
       challengeThreshold: 0,
@@ -955,7 +1100,7 @@ describe("v5.2 API", () => {
       expect(verified.json()).toMatchObject({
         verified: true,
         decision: "allow",
-        metadata: { apiVersion: "5.2" },
+        metadata: { apiVersion: "5.3" },
       });
     } finally {
       await first?.app.close();

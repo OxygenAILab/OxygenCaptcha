@@ -14,7 +14,7 @@ lock_backup="$root/package-lock.json.backup-shield-$stamp"
 install -d -m 0750 "$stage"
 tar -xzf "$archive" -C "$stage"
 for asset in dist/server.js dist/shield.js dist/public/guard.js \
-  dist/public/widget.js dist/public/frame.js dist/public/openapi.v5.2.json; do
+  dist/public/widget.js dist/public/frame.js dist/public/openapi.v5.3.json; do
   if [[ ! -s "$stage/$asset" ]]; then
     echo "ARCHIVE_MISSING_ASSET $asset" >&2
     exit 1
@@ -108,7 +108,7 @@ if [[ "$healthy" -ne 1 ]]; then
   echo "V5_TEST_UPGRADE_ROLLED_BACK" >&2
   exit 1
 fi
-curl -fsS -H "X-Oxygen-Challenge-API-Version: 5.2" http://127.0.0.1:8795/v5/meta >/dev/null
+curl -fsS -H "X-Oxygen-Challenge-API-Version: 5.3" http://127.0.0.1:8795/v5/meta >/dev/null
 trap - EXIT
 rm -rf "$stage"
 echo "V5_TEST_UPGRADE_OK stamp=$stamp"

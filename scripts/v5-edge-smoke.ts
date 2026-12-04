@@ -97,7 +97,7 @@ function headersFor(
   );
   return {
     "Content-Type": "application/json",
-    "X-Oxygen-Challenge-API-Version": "5.2",
+    "X-Oxygen-Challenge-API-Version": "5.3",
     "X-OC-Edge-Key-Id": edge.keyId,
     "X-OC-Edge-Timestamp": edge.timestamp,
     "X-OC-Edge-Nonce": edge.nonce,
@@ -153,7 +153,7 @@ const heartbeatBody = JSON.stringify({
   edge: heartbeatEdge,
   status: "healthy",
   activeConnections: 0,
-  configVersion: "v5.2-smoke",
+  configVersion: "v5.3-smoke",
 });
 const heartbeat = await request(
   "/v5/edge/heartbeat",
