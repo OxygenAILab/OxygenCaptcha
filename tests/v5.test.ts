@@ -42,6 +42,7 @@ function makeConfig(
     publicOrigin: "https://v5.challenge.test",
     policyVersion: "2026-11-29.1-test",
     sessionTtlSeconds: 300,
+    auditRetentionDays: 30,
     clearanceTtlSeconds: 120,
     clearanceSecret: randomBytes(32),
     edgeMaxSkewSeconds: 30,
@@ -63,6 +64,8 @@ function makeConfig(
     banTrustThreshold: 60,
     minChallengeSteps: 3,
     maxChallengeSteps: 8,
+    rolloutDefault: "enforce",
+    rolloutBySite: {},
     testChallengeTypes: ["human_check", "semantic_pick", "rotate_align"],
     ...v5Overrides,
   };
@@ -97,6 +100,7 @@ function contentDigest(rawBody: string | Buffer): string {
 function browserHeaders(
   edge?: EdgeContext,
   rawBody?: string | Buffer,
+  apiVersion = "5.2",
 ): Record<string, string> {
   const unique = randomBytes(12).toString("base64url");
   return {
@@ -109,7 +113,7 @@ function browserHeaders(
     "sec-fetch-mode": "navigate",
     "sec-ch-ua": '"Chromium";v="142", "Google Chrome";v="142"',
     "sec-ch-ua-platform": '"Windows"',
-    "x-oxygen-challenge-api-version": "5.1",
+    "x-oxygen-challenge-api-version": apiVersion,
     "x-test-nonce": unique,
     ...(edge
       ? {
@@ -313,6 +317,7 @@ async function createSession(
     webdriver: false,
     cookiesEnabled: true,
   },
+  apiVersion = "5.2",
 ) {
   const payload = JSON.stringify({
     siteKey: "oc_v5_test",
@@ -328,7 +333,7 @@ async function createSession(
   return built.app.inject({
     method: "POST",
     url: "/v5/sessions",
-    headers: browserHeaders(edge, payload),
+    headers: browserHeaders(edge, payload, apiVersion),
     payload,
   });
 }
@@ -389,17 +394,34 @@ async function solveV5Challenge(
   throw new Error("Challenge did not finish");
 }
 
-describe("v5.1 API", () => {
-  it("exposes metadata and enforces the 5.1 header", async () => {
+describe("v5.2 API", () => {
+  it("exposes v5.2 metadata while accepting v5.1 during migration", async () => {
     const built = await buildApp({ config: makeConfig(), logger: false });
     try {
       const meta = await built.app.inject({ method: "GET", url: "/v5/meta" });
       expect(meta.statusCode).toBe(200);
       expect(meta.json()).toMatchObject({
-        apiVersion: "5.1",
+        apiVersion: "5.2",
         apiMajor: 5,
-        apiMinor: 1,
+        apiMinor: 2,
+        supportedApiVersions: ["5.1", "5.2"],
+        modelStatus: "heuristic-v0",
+        calibrationStatus: "uncalibrated",
+        rollout: {
+          default: "enforce",
+          bySite: { oc_v5_test: "enforce" },
+        },
         edgeSupported: true,
+      });
+      const ready = await built.app.inject({
+        method: "GET",
+        url: "/v5/readyz",
+      });
+      expect(ready.statusCode).toBe(200);
+      expect(ready.json()).toMatchObject({
+        status: "ready",
+        database: "ok",
+        rolloutDefault: "enforce",
       });
       const missing = await built.app.inject({
         method: "POST",
@@ -409,11 +431,18 @@ describe("v5.1 API", () => {
       expect(missing.statusCode).toBe(426);
       expect(missing.json()).toMatchObject({
         error: "api_version_required",
-        required_version: "5.1",
+        required_version: "5.2",
+        supported_versions: ["5.1", "5.2"],
+      });
+      const legacy = await createSession(built, edgeContext(), undefined, "5.1");
+      expect(legacy.statusCode).toBe(201);
+      expect(legacy.json()).toMatchObject({
+        apiVersion: "5.2",
+        policy: { rolloutMode: "enforce" },
       });
       const docs = await built.app.inject({ method: "GET", url: "/docs/v5" });
       expect(docs.statusCode).toBe(200);
-      expect(docs.body).toContain("v5.1 风险协同 API");
+      expect(docs.body).toContain("v5.2 风险协同 API");
       expect(docs.body).toContain("Content-Digest");
     } finally {
       await built.app.close();
@@ -649,8 +678,14 @@ describe("v5.1 API", () => {
       });
       expect(assessed.statusCode).toBe(200);
       expect(assessed.json()).toMatchObject({
-        apiVersion: "5.1",
+        apiVersion: "5.2",
         decision: "allow",
+        observedDecision: "allow",
+        rollout: {
+          mode: "enforce",
+          shadow: false,
+          enforced: true,
+        },
         scores: {
           behaviorNaturalness: expect.any(Number),
           trajectoryMatch: expect.any(Number),
@@ -727,6 +762,352 @@ describe("v5.1 API", () => {
           action: "authorize",
         },
       });
+      expect(replay.json()).toMatchObject({
+        verified: false,
+        code: "TOKEN_REPLAYED",
+      });
+    } finally {
+      await built.app.close();
+    }
+  });
+
+  it("records shadow decisions without enforcing them and exposes metrics", async () => {
+    const built = await buildApp({
+      config: makeConfig({
+        challengeThreshold: 0,
+        observeThreshold: 0,
+        rolloutDefault: "shadow",
+      }),
+      logger: false,
+    });
+    try {
+      const edge = edgeContext({ webFetchShape: true, headless: true });
+      const created = await createSession(built, edge);
+      const sessionId = created.json<{ sessionId: string }>().sessionId;
+      await addBehavior(built, sessionId);
+      const assessed = await built.app.inject({
+        method: "POST",
+        url: "/v5/assess",
+        headers: browserHeaders(),
+        payload: {
+          sessionId,
+          siteKey: "oc_v5_test",
+          action: "authorize",
+          requestContext: {
+            path: "/authorize",
+            method: "POST",
+            protectedAction: true,
+          },
+        },
+      });
+      expect(assessed.statusCode).toBe(200);
+      expect(assessed.json()).toMatchObject({
+        apiVersion: "5.2",
+        decision: "observe",
+        observedDecision: "challenge",
+        rollout: {
+          mode: "shadow",
+          shadow: true,
+          enforced: false,
+        },
+      });
+      expect(assessed.json()).not.toHaveProperty("challenge");
+      expect(assessed.json()).not.toHaveProperty("clearanceToken");
+
+      const metrics = await built.app.inject({
+        method: "POST",
+        url: "/v5/metrics/summary",
+        headers: {
+          ...browserHeaders(),
+          "x-oc-site-secret": "oc_v5_test_secret_value",
+        },
+        payload: { siteKey: "oc_v5_test" },
+      });
+      expect(metrics.statusCode).toBe(200);
+      expect(metrics.json()).toMatchObject({
+        apiVersion: "5.2",
+        siteKey: "oc_v5_test",
+        rolloutMode: "shadow",
+        total: 1,
+        observedDecisions: { challenge: 1 },
+        effectiveDecisions: { observe: 1 },
+        rolloutModes: { shadow: 1 },
+      });
+    } finally {
+      await built.app.close();
+    }
+  });
+
+  it("disables v5 session creation when the site rollout is off", async () => {
+    const built = await buildApp({
+      config: makeConfig({ rolloutDefault: "off" }),
+      logger: false,
+    });
+    try {
+      const response = await createSession(built);
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({
+        error: "V5_ROLLOUT_DISABLED",
+      });
+    } finally {
+      await built.app.close();
+    }
+  });
+
+  it("keeps shadow enforcement false when the observed decision is observe", async () => {
+    const built = await buildApp({
+      config: makeConfig({
+        challengeThreshold: 100,
+        observeThreshold: 0,
+        rolloutDefault: "shadow",
+      }),
+      logger: false,
+    });
+    try {
+      const created = await createSession(built, edgeContext());
+      const sessionId = created.json<{ sessionId: string }>().sessionId;
+      await addBehavior(built, sessionId);
+      const assessed = await built.app.inject({
+        method: "POST",
+        url: "/v5/assess",
+        headers: browserHeaders(),
+        payload: {
+          sessionId,
+          siteKey: "oc_v5_test",
+          action: "authorize",
+          requestContext: {
+            path: "/authorize",
+            method: "POST",
+            protectedAction: true,
+          },
+        },
+      });
+      expect(assessed.statusCode).toBe(200);
+      expect(assessed.json()).toMatchObject({
+        decision: "observe",
+        observedDecision: "observe",
+        rollout: { mode: "shadow", shadow: true, enforced: false },
+      });
+    } finally {
+      await built.app.close();
+    }
+  });
+
+  it("continues persisted challenges after restart and verifies the token after another restart", async () => {
+    const config = makeConfig({
+      challengeThreshold: 0,
+      observeThreshold: 0,
+    });
+    let first: Awaited<ReturnType<typeof buildApp>> | undefined;
+    let second: Awaited<ReturnType<typeof buildApp>> | undefined;
+    let third: Awaited<ReturnType<typeof buildApp>> | undefined;
+    try {
+      first = await buildApp({ config, logger: false });
+      const created = await createSession(first, edgeContext());
+      const sessionId = created.json<{ sessionId: string }>().sessionId;
+      await addBehavior(first, sessionId);
+      const assessed = await first.app.inject({
+        method: "POST",
+        url: "/v5/assess",
+        headers: browserHeaders(),
+        payload: {
+          sessionId,
+          siteKey: "oc_v5_test",
+          action: "authorize",
+          requestContext: {
+            path: "/authorize",
+            method: "POST",
+            protectedAction: true,
+          },
+        },
+      });
+      const challengeId = assessed.json<{
+        challenge: { challengeId: string };
+      }>().challenge.challengeId;
+      await first.app.close();
+      first = undefined;
+
+      second = await buildApp({ config, logger: false });
+      const restored = await second.app.inject({
+        method: "GET",
+        url: `/v5/challenges/${challengeId}`,
+        headers: browserHeaders(),
+      });
+      expect(restored.statusCode).toBe(200);
+      const solved = await solveV5Challenge(second, challengeId, true);
+      if (!("token" in solved)) throw new Error("Token missing");
+      const token = solved.token;
+      await second.app.close();
+      second = undefined;
+
+      third = await buildApp({ config, logger: false });
+      const verified = await third.app.inject({
+        method: "POST",
+        url: "/v5/siteverify",
+        headers: browserHeaders(),
+        payload: {
+          secret: "oc_v5_test_secret_value",
+          response: token,
+          action: "authorize",
+        },
+      });
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json()).toMatchObject({
+        verified: true,
+        decision: "allow",
+        metadata: { apiVersion: "5.2" },
+      });
+    } finally {
+      await first?.app.close();
+      await second?.app.close();
+      await third?.app.close();
+    }
+  });
+
+  it("accepts a legacy widget token after restart exactly once", async () => {
+    const config = makeConfig();
+    const first = await buildApp({ config, logger: false });
+    let firstClosed = false;
+    let built: Awaited<ReturnType<typeof buildApp>> | undefined;
+    try {
+      const token = first.tokens.issue({
+        siteKey: "oc_v5_test",
+        action: "authorize",
+        assuranceLevel: "A1",
+      });
+      await first.app.close();
+      firstClosed = true;
+      built = await buildApp({ config, logger: false });
+      const verified = await built.app.inject({
+        method: "POST",
+        url: "/v5/siteverify",
+        headers: browserHeaders(),
+        payload: {
+          secret: "oc_v5_test_secret_value",
+          response: token,
+          action: "authorize",
+        },
+      });
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json()).toMatchObject({
+        verified: true,
+        decision: "allow",
+        assuranceLevel: "A1",
+        reasonCodes: ["LEGACY_WIDGET_TOKEN_COMPAT"],
+      });
+      const replay = await built.app.inject({
+        method: "POST",
+        url: "/v5/siteverify",
+        headers: browserHeaders(),
+        payload: {
+          secret: "oc_v5_test_secret_value",
+          response: token,
+          action: "authorize",
+        },
+      });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.json()).toMatchObject({
+        verified: false,
+        code: "TOKEN_REPLAYED",
+      });
+    } finally {
+      if (!firstClosed) {
+        await first.app.close();
+      }
+      await built?.app.close();
+    }
+  });
+
+  it("restores the real embed and v4 verify path after a restart", async () => {
+    const config = makeConfig({
+      challengeThreshold: 0,
+      observeThreshold: 0,
+    });
+    let first: Awaited<ReturnType<typeof buildApp>> | undefined;
+    let second: Awaited<ReturnType<typeof buildApp>> | undefined;
+    try {
+      first = await buildApp({ config, logger: false });
+      const created = await createSession(first, edgeContext());
+      const sessionId = created.json<{ sessionId: string }>().sessionId;
+      await addBehavior(first, sessionId);
+      const assessed = await first.app.inject({
+        method: "POST",
+        url: "/v5/assess",
+        headers: browserHeaders(),
+        payload: {
+          sessionId,
+          siteKey: "oc_v5_test",
+          action: "authorize",
+          requestContext: {
+            path: "/authorize",
+            method: "POST",
+            protectedAction: true,
+          },
+        },
+      });
+      const challenge = assessed.json<{
+        challenge: { challengeId: string; sessionId: string };
+      }>().challenge;
+      await first.app.close();
+      first = undefined;
+
+      second = await buildApp({ config, logger: false });
+      const embed = await second.app.inject({
+        method: "GET",
+        url: `/embed?session=${challenge.sessionId}&apiVersion=4&launch=1`,
+        headers: { origin: "https://app.test" },
+      });
+      expect(embed.statusCode).toBe(200);
+      const state = second.challenges.getForAsset(challenge.challengeId);
+      if (!state) throw new Error("Challenge was not restored through embed");
+      const verified = await second.app.inject({
+        method: "POST",
+        url: `/v4/challenges/${challenge.challengeId}/verify`,
+        headers: browserHeaders(undefined, undefined, "4"),
+        payload: evidenceFor(state),
+      });
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json()).toMatchObject({
+        verified: false,
+        stepPassed: true,
+      });
+    } finally {
+      await first?.app.close();
+      await second?.app.close();
+    }
+  });
+
+  it("shares one-time legacy token consumption across v4 and v5", async () => {
+    const built = await buildApp({ config: makeConfig(), logger: false });
+    try {
+      const token = built.tokens.issue({
+        siteKey: "oc_v5_test",
+        action: "authorize",
+        assuranceLevel: "A1",
+      });
+      const legacy = await built.app.inject({
+        method: "POST",
+        url: "/v4/siteverify",
+        headers: browserHeaders(undefined, undefined, "4"),
+        payload: {
+          secret: "oc_v5_test_secret_value",
+          response: token,
+          action: "authorize",
+        },
+      });
+      expect(legacy.statusCode).toBe(200);
+      expect(legacy.json()).toMatchObject({ success: true });
+      const replay = await built.app.inject({
+        method: "POST",
+        url: "/v5/siteverify",
+        headers: browserHeaders(),
+        payload: {
+          secret: "oc_v5_test_secret_value",
+          response: token,
+          action: "authorize",
+        },
+      });
+      expect(replay.statusCode).toBe(200);
       expect(replay.json()).toMatchObject({
         verified: false,
         code: "TOKEN_REPLAYED",

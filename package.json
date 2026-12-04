@@ -1,6 +1,6 @@
 {
   "name": "oxygenchallenge",
-  "version": "26.0.12",
+  "version": "26.0.13",
   "private": true,
   "type": "module",
   "description": "Risk-aware CAPTCHA API and embeddable challenge widget for captcha.oxygenai.top",
@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx src/server.ts",
     "build": "node scripts/build.mjs",
+    "generate:openapi:v5.2": "node scripts/generate-openapi-v5.2.mjs",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "start:shield": "node --env-file-if-exists=.env.shield dist/shield.js",
     "typecheck": "tsc --noEmit",

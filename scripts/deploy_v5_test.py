@@ -83,6 +83,7 @@ def load_or_create_secrets() -> dict[str, str]:
 def merge_existing_sites(
     sftp: paramiko.SFTPClient,
     sites: list[dict[str, object]],
+    env_lines: list[str],
 ) -> list[dict[str, object]]:
     try:
         with sftp.file(f"{REMOTE_ROOT}/.env", "r") as remote_env:
@@ -90,6 +91,24 @@ def merge_existing_sites(
     except IOError:
         return sites
 
+    preserved_keys = {
+        "OXY_V5_EDGE_KEYS_JSON",
+        "OXY_V5_EDGE_REQUIRED",
+        "OXY_V5_SHIELD_REQUIRED",
+        "OXY_V5_ROLLOUT_MODE",
+        "OXY_V5_ROLLOUT_JSON",
+        "OXY_V5_BAN_ENABLED",
+        "OXY_V5_AUDIT_RETENTION_DAYS",
+    }
+    existing_values = {
+        line.split("=", 1)[0].strip(): line.split("=", 1)[1]
+        for line in current_env.splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    for index, line in enumerate(env_lines):
+        key = line.split("=", 1)[0].strip()
+        if key in preserved_keys and key in existing_values:
+            env_lines[index] = f"{key}={existing_values[key]}"
     raw_sites = next(
         (
             line.split("=", 1)[1]
@@ -176,8 +195,11 @@ def main() -> None:
         "OXY_V5_DATABASE_FILE=.data/v5.sqlite",
         f"OXY_V5_CLEARANCE_SECRET={state['clearanceSecret']}",
         "OXY_V5_TEST_MODE=true",
+        "OXY_V5_AUDIT_RETENTION_DAYS=30",
         "OXY_V5_EDGE_REQUIRED=false",
         "OXY_V5_SHIELD_REQUIRED=false",
+        "OXY_V5_ROLLOUT_MODE=enforce",
+        "OXY_V5_ROLLOUT_JSON={}",
         f"OXY_V5_EDGE_KEYS_JSON={json.dumps(edge_keys, separators=(',', ':'))}",
         "OXY_V5_BAN_ENABLED=true",
         "OXY_V5_OBSERVE_THRESHOLD=20",
@@ -205,8 +227,9 @@ def main() -> None:
     )
     try:
         sftp = client.open_sftp()
+        sftp.get_channel().settimeout(180)
         try:
-            sites = merge_existing_sites(sftp, sites)
+            sites = merge_existing_sites(sftp, sites, env_lines)
             for index, line in enumerate(env_lines):
                 if line.startswith("OXY_SITES_JSON="):
                     env_lines[index] = (
@@ -214,9 +237,16 @@ def main() -> None:
                     )
                     break
             env_data = "\n".join(env_lines) + "\n"
-            sftp.putfo(archive_project(), REMOTE_ARCHIVE)
+            archive = archive_project()
+            sftp.putfo(
+                archive,
+                REMOTE_ARCHIVE,
+                file_size=archive.getbuffer().nbytes,
+                confirm=True,
+            )
             with sftp.file("/tmp/oxygenchallenge-v5-test.env", "w") as remote_env:
                 remote_env.write(env_data)
+            sftp.chmod("/tmp/oxygenchallenge-v5-test.env", 0o600)
         finally:
             sftp.close()
 
@@ -224,29 +254,51 @@ def main() -> None:
         unit_source = "/tmp/oxygenchallenge-v5-test/systemd/oxygenchallenge-v5-test.service"
         command = f"""
 set -euo pipefail
+root="{REMOTE_ROOT}"
+dist_backup="$root/dist.backup-{timestamp}"
+env_backup="$root/.env.backup-{timestamp}"
+package_backup="$root/package.json.backup-{timestamp}"
+lock_backup="$root/package-lock.json.backup-{timestamp}"
+unit_backup="/etc/systemd/system/oxygenchallenge-v5-test.service.backup-{timestamp}"
 id -u oxygenchallenge-v5 >/dev/null 2>&1 || \
   useradd --system --home-dir {REMOTE_ROOT} --shell /usr/sbin/nologin oxygenchallenge-v5
-install -d -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0750 {REMOTE_ROOT}
-install -d -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0750 {REMOTE_ROOT}/.data
+install -d -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0750 "$root"
+install -d -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0750 "$root/.data"
 rm -rf /tmp/oxygenchallenge-v5-test
 mkdir -p /tmp/oxygenchallenge-v5-test
 tar -xzf {REMOTE_ARCHIVE} -C /tmp/oxygenchallenge-v5-test
 chown -R oxygenchallenge-v5:oxygenchallenge-v5 /tmp/oxygenchallenge-v5-test
-if [ -d {REMOTE_ROOT}/dist ]; then
-  mv {REMOTE_ROOT}/dist {REMOTE_ROOT}/dist.backup-{timestamp}
+if [ -d "$root/dist" ]; then mv "$root/dist" "$dist_backup"; fi
+if [ -f "$root/.env" ]; then cp -a "$root/.env" "$env_backup"; fi
+if [ -f "$root/package.json" ]; then cp -a "$root/package.json" "$package_backup"; fi
+if [ -f "$root/package-lock.json" ]; then cp -a "$root/package-lock.json" "$lock_backup"; fi
+if [ -f /etc/systemd/system/oxygenchallenge-v5-test.service ]; then
+  cp -a /etc/systemd/system/oxygenchallenge-v5-test.service "$unit_backup"
 fi
-mv /tmp/oxygenchallenge-v5-test/dist {REMOTE_ROOT}/dist
+rollback() {{
+  set +e
+  if [ -d "$root/dist" ]; then mv "$root/dist" "$root/dist.failed-v5-{timestamp}"; fi
+  if [ -d "$dist_backup" ]; then mv "$dist_backup" "$root/dist"; fi
+  if [ -f "$env_backup" ]; then install -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0600 "$env_backup" "$root/.env"; fi
+  if [ -f "$package_backup" ]; then install -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0640 "$package_backup" "$root/package.json"; fi
+  if [ -f "$lock_backup" ]; then install -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0640 "$lock_backup" "$root/package-lock.json"; fi
+  if [ -f "$unit_backup" ]; then install -m 0644 "$unit_backup" /etc/systemd/system/oxygenchallenge-v5-test.service; fi
+  systemctl daemon-reload
+  systemctl restart oxygenchallenge-v5-test.service || true
+}}
+trap 'status=$?; if [ "$status" -ne 0 ]; then rollback; fi' EXIT
+mv /tmp/oxygenchallenge-v5-test/dist "$root/dist"
 install -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0644 \
-  /tmp/oxygenchallenge-v5-test/package.json {REMOTE_ROOT}/package.json
+  /tmp/oxygenchallenge-v5-test/package.json "$root/package.json"
 install -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0644 \
-  /tmp/oxygenchallenge-v5-test/package-lock.json {REMOTE_ROOT}/package-lock.json
+  /tmp/oxygenchallenge-v5-test/package-lock.json "$root/package-lock.json"
 install -o oxygenchallenge-v5 -g oxygenchallenge-v5 -m 0600 \
-  /tmp/oxygenchallenge-v5-test.env {REMOTE_ROOT}/.env
+  /tmp/oxygenchallenge-v5-test.env "$root/.env"
 install -m 0644 {unit_source} /etc/systemd/system/oxygenchallenge-v5-test.service
-chown -R oxygenchallenge-v5:oxygenchallenge-v5 {REMOTE_ROOT}/dist
-if [ ! -d {REMOTE_ROOT}/node_modules ]; then
+chown -R oxygenchallenge-v5:oxygenchallenge-v5 "$root/dist"
+if [ ! -d "$root/node_modules" ]; then
   su -s /bin/bash oxygenchallenge-v5 -c \
-    "cd {REMOTE_ROOT} && HOME={REMOTE_ROOT} npm ci --omit=dev --no-audit --no-fund"
+    "cd $root && HOME=$root npm ci --omit=dev --no-audit --no-fund"
 fi
 systemctl daemon-reload
 systemctl enable oxygenchallenge-v5-test.service
@@ -258,6 +310,7 @@ done
 curl -fsS http://127.0.0.1:8795/healthz
 curl -fsS http://127.0.0.1:8795/v5/meta
 systemctl is-active oxygenchallenge-v5-test.service
+trap - EXIT
 rm -f {REMOTE_ARCHIVE} /tmp/oxygenchallenge-v5-test.env
 rm -rf /tmp/oxygenchallenge-v5-test
 """

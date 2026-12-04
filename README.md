@@ -1,6 +1,6 @@
 # OxygenChallenge
 
-面向 Agent 时代的风险自适应 Challenge 服务。`v26.0.12` 提供 OC 官网、
+面向 Agent 时代的风险自适应 Challenge 服务。`v26.0.13` 提供 OC 官网、
 随机挑战入口 `/captcha`、可嵌入 Web Component、跨域 iframe、OxygenAccount 开放平台、
 一次性验证令牌、vNext 风险上下文、风险会话和十五类交互挑战：
 
@@ -33,10 +33,13 @@ embedding 四组。分数 0-100 映射为八档，步骤从安全环境的 1 题
 完整变式池约 2%，覆盖全部题型但不暴露完整题库。官网顶部横幅会根据浏览器语言自动选择
 中文或英文，并允许用户随时切换。
 
-`codex/v5.1-edge-test` 另外提供 v5.1 full-protection MVP：静默行为遥测、
-BNS/CACS/CTMS 三评分、至少三题风险协同、incident/申诉、封禁阶梯、Ed25519
-EdgeContext 和请求级 ShieldProof。公开 v5 流量经 Cloudflare、HK2 无状态挡刀层和
-受限 SSH 隧道进入 HK 中央；session、token、nonce、incident 和 ban 状态仍只保存在 HK。
+`v5.2` 把 full-protection MVP 推进到单节点生产化：静默行为遥测、BNS/CACS/CTMS
+三评分、至少三题风险协同、incident/申诉、Ed25519 EdgeContext、请求级 ShieldProof，
+以及按站点 `off/shadow/challenge/enforce` 灰度。公开 v5 流量经 Cloudflare、HK2
+无状态挡刀层和受限 SSH 隧道进入 HK 中央；session、assessment、token、challenge
+快照、nonce、incident、ban 和灰度指标持久化在 SQLite。生产默认 `shadow`，
+只有 shadow 指标和人工复核达标后才逐站进入 `challenge` 或 `enforce`。BNS/CACS/CTMS
+仍是未校准的启发式 v0 信号，不应被表述为已校准的机器学习模型。
 
 ## 快速开始
 
@@ -122,13 +125,15 @@ python tests/browser_smoke.py
 | `GET` | `/v4/challenges/:id/*` | v4 资源别名（SVG、WAV） |
 | `POST` | `/v4/risk/assess` | 评估风险并返回背景主题 |
 | `POST` | `/v4/siteverify` | v4 服务端消费一次性令牌 |
-| `GET` | `/v5/meta` | v5.1 能力、策略、模型与边缘算法版本 |
-| `POST` | `/v5/sessions` | 创建 v5.1 风险会话 |
+| `GET` | `/v5/meta` | v5.2 能力、灰度策略、模型与边缘算法版本 |
+| `POST` | `/v5/sessions` | 创建 v5.2 风险会话 |
 | `POST` | `/v5/telemetry` | 提交派生行为窗口 |
 | `POST` | `/v5/assess` | 三评分与风险决策 |
-| `GET/POST` | `/v5/challenges/:id[/verify]` | v5.1 多题挑战推进 |
+| `GET/POST` | `/v5/challenges/:id[/verify]` | v5.2 多题挑战推进 |
 | `POST` | `/v5/clearance/check` | 查询 clearance 或封禁 |
 | `POST` | `/v5/siteverify` | 消费一次性 v5 token |
+| `POST` | `/v5/metrics/summary` | 使用站点 secret 查询 shadow 决策与评分分布 |
+| `GET` | `/v5/readyz` | 检查 SQLite 与 v5 存储 readiness |
 | `POST` | `/v5/edge/heartbeat` | 独立边缘节点签名心跳 |
 | `GET/POST` | `/v5/incidents/:id`, `/v5/appeals` | incident 与申诉 |
 | `GET` | `/healthz` | 健康检查 |
@@ -152,7 +157,9 @@ python tests/browser_smoke.py
 - [部署运维](docs/operations.zh.md)
 - [当前部署状态](docs/deployment-status.zh.md)
 - [OpenAPI](openapi.yaml)
-- [v5.1 API 文档](docs/v5.1-edge.zh.md)
+- [v5.2 生产化文档](docs/v5.2-production.zh.md)
+- [v5.1 API 迁移文档](docs/v5.1-edge.zh.md)
+- [v5.2 OpenAPI](public/openapi.v5.2.json)
 - [v5.1 OpenAPI](public/openapi.v5.1.json)
 
 公共演示 key 是 `oc_public_demo`，只用于接入验证。正式站点必须使用精确 origin 与
@@ -174,16 +181,17 @@ python tests/browser_smoke.py
 - 动物声音使用随机锚点动物，选项支持单声试听；语音题不再在文本中高亮检测词。
 - `siteverify` 令牌使用 Ed25519 签名，默认 120 秒有效并原子消费。
 - 风险会话只在最后一步签发令牌，并绑定单个 session/action/site。
-- v5.1 浏览器请求由 HK2 注入 `Content-Digest`、EdgeContext 和请求级 ShieldProof；
+- v5.2 浏览器请求由 HK2 注入 `Content-Digest`、EdgeContext 和请求级 ShieldProof；
   中央除 `/v5/meta`、`/v5/siteverify` 外的 v5 路由都会拒绝没有有效 ShieldProof 的直连。
 - HK2 只接受 Cloudflare IP，并通过受限 `ocshield` SSH key 转发到 HK 回环端口，
   不持有 Challenge 状态或 HK root 私钥。
 - HK2 在代理前校验 ingress、Host、源 IP、JSON 和请求体上限；`/shield/meta` 与业务
   路由同样受速率/并发限制，非法输入和上游故障不会触发无盾降级。
 - CORS、Origin/Referer 白名单、CSP、`no-store`、限速和结构化风险日志默认开启。
-- v1/v2/v4 的短期 Challenge 状态仍在单进程内存；v5.1 的 session/nonce/incident
-  使用 SQLite。任一接口扩展为多实例前，都必须把共享状态与原子消费迁移到
-  Redis/Valkey + PostgreSQL。
+- v1/v2/v4 的短期 Challenge 状态仍在单进程内存；v5.2 的 session、assessment、
+  token、challenge 快照、nonce、incident、ban 和灰度指标使用 SQLite，并在服务重启后
+  恢复未过期 challenge 与一次性 token 消费状态。任一接口扩展为多实例前，仍必须把
+  共享状态与原子消费迁移到 Redis/Valkey + PostgreSQL。
 
 反色诱饵是强 DOM/WebFetch 风险信号，但不是完整的人类证明。截图视觉模型、真人代答和
 持有站点 secret 的攻击者仍在威胁模型之外。摄像头帧只在设备本地由 MediaPipe 处理，

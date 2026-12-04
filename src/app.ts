@@ -98,8 +98,8 @@ const SUPPORTED_API_VERSIONS = [
   API_V2_VERSION,
   API_NEXT_VERSION,
 ] as const;
-const APP_VERSION = "v26.0.12";
-const ASSET_VERSION = "26.0.12";
+const APP_VERSION = "v26.0.13";
+const ASSET_VERSION = "26.0.13";
 
 type ApiVersion = (typeof SUPPORTED_API_VERSIONS)[number];
 
@@ -1328,8 +1328,26 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     timeWindow: "1 minute",
   });
 
+  const v5CleanupTimer = v5Store
+    ? setInterval(() => {
+        try {
+          v5Store.cleanup();
+        } catch (error) {
+          app.log.error(
+            { error, event: "v5.cleanup_failed" },
+            "v5 cleanup failed",
+          );
+        }
+      }, 60_000)
+    : undefined;
+  v5CleanupTimer?.unref();
+  v5Store?.cleanup();
+
   if (v5Store) {
     app.addHook("onClose", async () => {
+      if (v5CleanupTimer) {
+        clearInterval(v5CleanupTimer);
+      }
       v5Store.close();
     });
   }
@@ -1642,7 +1660,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   if (config.nodeEnv !== "production") {
     app.get("/__test/challenge/:id", async (request, reply) => {
       const { id } = request.params as { id: string };
-      const state = challenges.getForAsset(id);
+      const state = findAssetState(challenges, v5Service, id);
       if (!state) {
         return reply.code(404).send({ error: "CHALLENGE_NOT_FOUND" });
       }
@@ -1795,7 +1813,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
       });
     }
 
-    const state = findState(challenges, request);
+    const state = findState(challenges, v5Service, request);
     if (!state) {
       return reply.code(404).send({ verified: false, code: "CHALLENGE_NOT_FOUND" });
     }
@@ -1964,7 +1982,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     if (!parsed.success) {
       return reply.code(400).send({ swapped: false, code: "INVALID_REQUEST" });
     }
-    const state = findState(challenges, request);
+    const state = findState(challenges, v5Service, request);
     if (!state) {
       return reply.code(404).send({ swapped: false, code: "CHALLENGE_NOT_FOUND" });
     }
@@ -1980,6 +1998,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
         swapped: false,
         code: result.failure.code,
       });
+    }
+    if (result.sessionId) {
+      v5Service?.saveSession(result.sessionId);
     }
     const swappedSession = result.sessionId
       ? challenges.getSession(result.sessionId)
@@ -2042,7 +2063,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
     app.get(`${challengePath}/overlay.svg`, async (request, reply) => {
       const { id } = request.params as { id: string };
-      const state = challenges.getForAsset(id);
+      const state = findAssetState(challenges, v5Service, id);
       if (!state || state.type !== "inverse_occlusion") {
         return reply.code(410).send({ error: "CHALLENGE_EXPIRED" });
       }
@@ -2056,7 +2077,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
     app.get(`${challengePath}/audio.wav`, async (request, reply) => {
       const { id } = request.params as { id: string };
-      const state = challenges.getForAsset(id);
+      const state = findAssetState(challenges, v5Service, id);
       if (!state || state.type !== "inverse_occlusion" || !state.visibleCode) {
         return reply.code(410).send({ error: "CHALLENGE_EXPIRED" });
       }
@@ -2071,7 +2092,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
     app.get(`${challengePath}/sequence.wav`, async (request, reply) => {
       const { id } = request.params as { id: string };
-      const state = challenges.getForAsset(id);
+      const state = findAssetState(challenges, v5Service, id);
       if (!state || state.type !== "audio_sequence" || !state.audioSequence) {
         return reply.code(410).send({ error: "CHALLENGE_EXPIRED" });
       }
@@ -2110,7 +2131,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
     app.get(`${challengePath}/target.svg`, async (request, reply) => {
       const { id } = request.params as { id: string };
-      const state = challenges.getForAsset(id);
+      const state = findAssetState(challenges, v5Service, id);
       if (!state || state.type !== "grid_select" || !state.grid) {
         return reply.code(410).send({ error: "CHALLENGE_EXPIRED" });
       }
@@ -2123,7 +2144,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
     app.get(`${challengePath}/tile/:index.svg`, async (request, reply) => {
       const { id, index } = request.params as { id: string; index: string };
-      const state = challenges.getForAsset(id);
+      const state = findAssetState(challenges, v5Service, id);
       const tileIndex = Number.parseInt(index, 10);
       if (
         !state ||
@@ -2200,6 +2221,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
       embed: embeddedClientContext?.embed,
     };
     if (parsed.data.session) {
+      if (v5Service && !challenges.getSession(parsed.data.session)) {
+        v5Service.restoreSession(parsed.data.session);
+      }
       const session = challenges.getSession(parsed.data.session);
       if (!session) {
         return reply.code(410).type("text/html").send(errorPage(410, "会话已过期"));
@@ -2340,7 +2364,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 
     const verification = tokens.verify(parsed.data.response, {
       ...(parsed.data.action ? { action: parsed.data.action } : {}),
-    });
+    }, v5Store ? { requireIssued: false } : {});
     if (!verification.ok) {
       return reply.send({ success: false, errorCodes: [verification.code] });
     }
@@ -2352,7 +2376,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     if (!siteAllowsAction(site, verification.payload.action)) {
       return reply.send({ success: false, errorCodes: ["ACTION_NOT_ALLOWED"] });
     }
-    if (!tokens.consume(verification.payload.jti)) {
+    if (v5Store) {
+      if (v5Store.getToken(verification.payload.jti)) {
+        return reply.send({ success: false, errorCodes: ["TOKEN_REPLAYED"] });
+      }
+      if (
+        !v5Store.consumeLegacyToken(
+          verification.payload.jti,
+          verification.payload.exp * 1000,
+        )
+      ) {
+        return reply.send({ success: false, errorCodes: ["TOKEN_REPLAYED"] });
+      }
+      tokens.consume(verification.payload.jti);
+    } else if (!tokens.consume(verification.payload.jti)) {
       return reply.send({ success: false, errorCodes: ["TOKEN_REPLAYED"] });
     }
 
@@ -2387,9 +2424,21 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   };
 }
 
-function findState(challenges: ChallengeStore, request: FastifyRequest): ChallengeState | undefined {
+function findState(
+  challenges: ChallengeStore,
+  v5Service: V5Service | undefined,
+  request: FastifyRequest,
+): ChallengeState | undefined {
   const { id } = request.params as { id: string };
-  return challenges.getForAsset(id);
+  return findAssetState(challenges, v5Service, id);
+}
+
+function findAssetState(
+  challenges: ChallengeStore,
+  v5Service: V5Service | undefined,
+  id: string,
+): ChallengeState | undefined {
+  return challenges.getForAsset(id) ?? v5Service?.restoreChallenge(id);
 }
 
 function logVerification(

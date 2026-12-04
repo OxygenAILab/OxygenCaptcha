@@ -43,6 +43,7 @@ function config(
     publicOrigin: "https://v5-captcha.oxygenai.top",
     policyVersion: "2026-12-03.1-test",
     sessionTtlSeconds: 300,
+    auditRetentionDays: 30,
     clearanceTtlSeconds: 120,
     clearanceSecret: randomBytes(32),
     edgeMaxSkewSeconds: 30,
@@ -65,6 +66,8 @@ function config(
     banTrustThreshold: 60,
     minChallengeSteps: 3,
     maxChallengeSteps: 8,
+    rolloutDefault: "enforce",
+    rolloutBySite: {},
     testChallengeTypes: ["human_check", "semantic_pick", "rotate_align"],
   };
   return {
@@ -105,7 +108,7 @@ function proofHeaders(input: {
   );
 }
 
-describe("v5.1 HK2 shield", () => {
+describe("v5.2 HK2 shield", () => {
   it("injects a signed edge context into JSON bodies", () => {
     const edge = buildEdgeContext({
       nodeId: "edge-hk2-01",
@@ -172,7 +175,7 @@ describe("v5.1 HK2 shield", () => {
       host,
       "x-forwarded-host": host,
       "x-forwarded-proto": "https",
-      "x-oxygen-challenge-api-version": "5.1",
+      "x-oxygen-challenge-api-version": "5.2",
     };
     try {
       const missing = await built.app.inject({
@@ -225,7 +228,7 @@ describe("v5.1 HK2 shield", () => {
       host,
       "x-forwarded-host": host,
       "x-forwarded-proto": "https",
-      "x-oxygen-challenge-api-version": "5.1",
+      "x-oxygen-challenge-api-version": "5.2",
     };
     const cases = [
       {

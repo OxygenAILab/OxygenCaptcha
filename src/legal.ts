@@ -22,7 +22,7 @@ const DOCUMENTS = {
       title: "隐私政策",
       summary:
         "本政策说明 OxygenAI Tech., SG 运营的 OxygenChallenge 如何在下发验证挑战、评估请求风险、管理开放平台和处理音视频权限时使用信息。",
-      updated: "生效日期：2026 年 11 月 9 日",
+      updated: "生效日期：2026 年 12 月 4 日",
       languagePriority:
         "英文版本为具有法律效力的权威文本；中文版本用于阅读便利。若两者不一致，以英文版本为准。",
       sections: [
@@ -32,7 +32,7 @@ const DOCUMENTS = {
             "交互与验证信息：挑战类型和步骤、答案或选择、鼠标或触摸轨迹、按键状态、覆盖与停留时长、交易模拟记录、验证结果和时间戳。",
             "设备与请求信息：浏览器类型、User-Agent、Client Hints、操作系统版本、语言、屏幕与输入能力、公网 IP、请求时间、来源页面、设备和能力一致性信号。",
             "vNext 客户端上下文：时区与 UTC 偏移、系统语言、语言偏好列表、消费端选择的界面语言、颜色模式、减少动态效果设置、屏幕尺寸、并发能力、设备内存、触控点数、Cookie 状态、自动化浏览器标志，以及嵌入位置背景色、宽度、高度、圆角和放置模式。",
-            "安全与风险信息：Cloudflare 提供的网络与国家/地区元数据、请求频率、自动化特征、内部风险评分、异常轮换信号和验证事件日志。",
+            "安全与风险信息：Cloudflare 提供的网络与国家/地区元数据、请求频率、自动化特征、边缘节点签名摘要、内部风险评分、灰度决策、异常轮换信号和验证事件日志。",
             "OxygenAccount 开发者资料：登录开放平台时，依据已授权 scope 接收账号标识、昵称、头像、邮箱以及必要的账户类型判断结果。",
             "应用与配置信息：应用名称、site key、允许的 origin/action、加密保存的 secret、开发 IP 免验证规则及到期时间。",
             "支持与沟通信息：你主动提供的故障描述、法律请求、滥用举报、邮件和相关附件。",
@@ -69,7 +69,7 @@ const DOCUMENTS = {
         {
           title: "5. 保存期限",
           paragraphs: [
-            "挑战状态保存在短期进程内存中，并会在成功完成、失败次数耗尽或过期后移除。验证令牌通常在两分钟内有效；令牌消费记录仅保留防止重放所需的时间。",
+            "v1/v2/v4 的短期挑战状态保存在进程内存中，并会在成功完成、失败次数耗尽或过期后移除。v5.2 的会话、挑战快照、一次性 token 消费、incident 与 assessment 审计记录保存在 SQLite；未完成挑战和令牌按短期有效期清理，assessment/审计记录默认最长保留 30 天，派生行为遥测窗口约 90 秒后删除。验证令牌通常在两分钟内有效；令牌消费记录仅保留防止重放所需的时间。",
             "开放平台应用、origin/action 配置和开发 IP 免验证规则会保留到你删除应用、规则到期、账户终止或为安全与法律目的需要保留的期间。开发 IP 规则最长 179 分钟。",
             "安全日志、限流和审计记录按运维与安全所需保留，并受基础设施日志轮转设置约束。发生安全事件、争议或法律保留义务时，相关记录可能保留更长时间。",
             "我们不会仅为未来通用 AI 训练而保留验证挑战答案或原始音视频内容。",
@@ -262,7 +262,7 @@ const DOCUMENTS = {
       title: "Privacy Policy",
       summary:
         "This Policy explains how OxygenChallenge, operated by OxygenAI Tech., SG, handles information when issuing challenges, assessing request risk, operating the Open Platform, and using camera or microphone permissions.",
-      updated: "Effective date: November 9, 2026",
+      updated: "Effective date: December 4, 2026",
       languagePriority:
         "The English version is the authoritative legal text. The Chinese translation is provided for convenience; if they conflict, the English version controls.",
       sections: [
@@ -272,7 +272,7 @@ const DOCUMENTS = {
             "Interaction and verification data: challenge type and step, answers or selections, pointer or touch paths, key state, coverage and dwell duration, simulated trade records, verification results, and timestamps.",
             "Device and request data: browser and User-Agent, Client Hints, operating-system version, language, screen and input capabilities, public IP address, request time, referring page, and device-capability consistency signals.",
             "vNext client context: timezone and UTC offset, system language, language-preference list, customer-selected interface language, color scheme, reduced-motion preference, screen size, concurrency, device memory, touch points, cookie state, browser-automation indicators, and embed background color, dimensions, radius, and placement.",
-            "Security and risk data: network and country/region metadata supplied by Cloudflare, request frequency, automation indicators, internal risk scores, abnormal rotation signals, and verification event logs.",
+            "Security and risk data: network and country/region metadata supplied by Cloudflare, request frequency, automation indicators, edge-node signature digests, internal risk scores, rollout decisions, abnormal rotation signals, and verification event logs.",
             "OxygenAccount developer data: when you sign in to the Open Platform, the account identifier, display name, avatar, email, and necessary account-type determination permitted by approved scopes.",
             "Application and configuration data: application name, site key, allowed origins/actions, encrypted site secret, development IP bypass rules, and expiration times.",
             "Support and communications data: fault descriptions, legal requests, abuse reports, emails, and attachments you voluntarily provide.",
@@ -309,7 +309,7 @@ const DOCUMENTS = {
         {
           title: "5. Retention",
           paragraphs: [
-            "Challenge state is held in short-lived process memory and is removed after successful completion, exhaustion of attempts, or expiration. Verification tokens generally remain valid for two minutes, and replay records are retained only as long as needed to prevent reuse.",
+            "v1/v2/v4 short-lived challenge state is held in process memory and is removed after successful completion, exhaustion of attempts, or expiration. v5.2 sessions, challenge snapshots, one-time token consumption, incidents, and assessment audit records are stored in SQLite. Uncompleted challenges and tokens are removed through short-lived expiration; assessment and audit records are retained for up to 30 days by default, while derived behavior telemetry windows are deleted after approximately 90 seconds. Verification tokens generally remain valid for two minutes, and replay records are retained only as long as needed to prevent reuse.",
             "Open Platform applications, origin/action configuration, and development IP bypass rules remain until you delete the application, a rule expires, the account is terminated, or security or legal needs require retention. Development IP rules may not exceed 179 minutes.",
             "Security, rate-limit, and audit logs are kept as needed for operations and security and are subject to infrastructure log rotation. Records may be retained longer during an incident, dispute, or legal hold.",
             "We do not retain challenge answers or raw audio/video merely for general future AI training.",

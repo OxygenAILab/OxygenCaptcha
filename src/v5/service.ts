@@ -6,7 +6,11 @@ import {
   timingSafeEqual,
   verify as verifySignature,
 } from "node:crypto";
-import type { ChallengeStore, VerificationResult } from "../challenge.js";
+import type {
+  ChallengeSessionSnapshot,
+  ChallengeStore,
+  VerificationResult,
+} from "../challenge.js";
 import type { RiskAssessment, RiskRequest, RiskTracker } from "../risk.js";
 import { riskFromScore } from "../risk.js";
 import {
@@ -22,10 +26,12 @@ import type {
   BehaviorWindow,
   ChallengeBehaviorEvidence,
   ChallengeEvidence,
+  ChallengeState,
   ChallengeType,
   DeviceClass,
   SiteConfig,
   V5Config,
+  V5RolloutMode,
 } from "../types.js";
 import { verifyEdgeContext, type EdgeContext, type EdgeVerification } from "./edge.js";
 import {
@@ -41,8 +47,11 @@ import {
   V5Store,
   type V5AssessmentRecord,
   type V5IncidentRecord,
+  type V5MetricsSummary,
   type V5SessionRecord,
 } from "./store.js";
+
+const V5_API_VERSION = "5.2" as const;
 
 export type V5PublicSite = {
   siteKey: string;
@@ -62,6 +71,7 @@ export type V5ChallengeResult = {
 };
 
 export type V5CreateSessionResponse = {
+  apiVersion: typeof V5_API_VERSION;
   sessionId: string;
   expiresAt: string;
   policy: {
@@ -69,6 +79,7 @@ export type V5CreateSessionResponse = {
     observeThreshold: number;
     challengeThreshold: number;
     minimumChallengeSteps: number;
+    rolloutMode: V5RolloutMode;
   };
   telemetry: {
     endpoint: string;
@@ -79,8 +90,14 @@ export type V5CreateSessionResponse = {
 };
 
 export type V5AssessResponse = V5AssessmentResult & {
-  apiVersion: "5.1";
+  apiVersion: typeof V5_API_VERSION;
   sessionId: string;
+  observedDecision: V5Decision;
+  rollout: {
+    mode: V5RolloutMode;
+    shadow: boolean;
+    enforced: boolean;
+  };
   challenge?: V5ChallengeResult;
   clearanceToken?: string;
   incident?: V5IncidentRecord;
@@ -268,6 +285,13 @@ export class V5Service {
       input.rawBody,
     );
     this.requireAcceptableEdge(edgeVerification, Boolean(input.edge));
+    const rolloutMode = this.rolloutMode(input.siteKey);
+    if (rolloutMode === "off") {
+      throw Object.assign(new Error("V5_ROLLOUT_DISABLED"), {
+        statusCode: 403,
+        code: "V5_ROLLOUT_DISABLED",
+      });
+    }
     const proofValid = isDeviceProofValid(
       input.siteKey,
       input.action,
@@ -298,6 +322,8 @@ export class V5Service {
         proofValid,
         edge: input.edge ?? null,
         edgeVerification,
+        rolloutMode,
+        apiVersion: V5_API_VERSION,
         latestAssessmentId: null,
       },
       createdAt: now,
@@ -306,6 +332,7 @@ export class V5Service {
     };
     this.store.createSession(session);
     return {
+      apiVersion: V5_API_VERSION,
       sessionId,
       expiresAt: new Date(expiresAt).toISOString(),
       policy: {
@@ -313,6 +340,7 @@ export class V5Service {
         observeThreshold: this.v5.observeThreshold,
         challengeThreshold: this.v5.challengeThreshold,
         minimumChallengeSteps: this.v5.minChallengeSteps,
+        rolloutMode,
       },
       telemetry: {
         endpoint: "/v5/telemetry",
@@ -419,10 +447,21 @@ export class V5Service {
       protectedAction,
       requestRisk: undefined,
     });
+    const rolloutMode = this.rolloutMode(input.siteKey);
+    const observedDecision = assessment.decision;
+    const effectiveDecision = this.effectiveDecision(
+      rolloutMode,
+      observedDecision,
+      "pre",
+    );
+    const rolloutReasonCodes =
+      effectiveDecision === observedDecision
+        ? []
+        : [`ROLLOUT_${rolloutMode.toUpperCase()}`];
     const assessmentId = `oca_${randomBytes(18).toString("base64url")}`;
     let challenge: V5ChallengeResult | undefined;
     let challengeSessionId: string | undefined;
-    if (assessment.decision === "challenge") {
+    if (effectiveDecision === "challenge") {
       const state = this.challenges.create(
         input.siteKey,
         input.action,
@@ -442,6 +481,13 @@ export class V5Service {
         this.v5.testMode ? this.v5.testChallengeTypes : undefined,
       );
       challengeSessionId = state.sessionId;
+      if (!state.sessionId) {
+        throw Object.assign(new Error("CHALLENGE_SESSION_MISSING"), {
+          statusCode: 500,
+          code: "CHALLENGE_SESSION_MISSING",
+        });
+      }
+      this.persistChallengeSession(state.sessionId);
       challenge = this.challengeResult(state, input.publicOrigin);
     }
     const now = Date.now();
@@ -449,7 +495,11 @@ export class V5Service {
       id: assessmentId,
       sessionId: session.id,
       ...(challengeSessionId ? { challengeSessionId } : {}),
-      decision: assessment.decision,
+      decision: effectiveDecision,
+      observedDecision,
+      effectiveDecision,
+      rolloutMode,
+      apiVersion: V5_API_VERSION,
       riskScore: assessment.riskScore,
       trustScore: assessment.trustScore,
       bns: assessment.scores.behaviorNaturalness,
@@ -457,10 +507,10 @@ export class V5Service {
       ctms: assessment.scores.trajectoryMatch,
       confidence: assessment.scores.confidence,
       policyVersion: this.v5.policyVersion,
-      reasonCodes: assessment.reasonCodes,
+      reasonCodes: [...assessment.reasonCodes, ...rolloutReasonCodes],
       edgeVerification: assessment.edgeVerification,
       createdAt: now,
-      expiresAt: now + this.v5.sessionTtlSeconds * 1000,
+      expiresAt: now + this.v5.auditRetentionDays * 86_400_000,
       data: {
         requestContext: input.requestContext,
         baseRisk: {
@@ -470,25 +520,42 @@ export class V5Service {
         },
         challengeBehaviors: [],
         failureCount: 0,
+        rollout: {
+          mode: rolloutMode,
+          observedDecision,
+          effectiveDecision,
+        },
       },
     };
     this.store.createAssessment(record);
     this.store.updateSession(session.id, {
-      status: assessment.decision === "challenge" ? "challenged" : "active",
+      status: effectiveDecision === "challenge" ? "challenged" : "active",
       data: {
         ...session.data,
         edge: activeEdge,
+        rolloutMode,
         latestAssessmentId: assessmentId,
       },
     });
     const clearanceToken =
-      assessment.decision === "allow"
+      effectiveDecision === "allow"
         ? this.issueClearanceToken(input.siteKey, input.action, session.fingerprintId)
         : undefined;
     return {
-      apiVersion: "5.1",
+      apiVersion: V5_API_VERSION,
       sessionId: session.id,
       ...assessment,
+      decision: effectiveDecision,
+      observedDecision,
+      reasonCodes: [...assessment.reasonCodes, ...rolloutReasonCodes],
+      rollout: {
+        mode: rolloutMode,
+        shadow: rolloutMode === "shadow",
+        enforced:
+          rolloutMode !== "shadow" &&
+          rolloutMode !== "off" &&
+          effectiveDecision === observedDecision,
+      },
       ...(challenge ? { challenge } : {}),
       ...(clearanceToken ? { clearanceToken } : {}),
       expiresAt: new Date(record.expiresAt).toISOString(),
@@ -501,7 +568,7 @@ export class V5Service {
     headers: Record<string, string | string[] | undefined>,
     publicOrigin?: string,
   ): V5VerifyResponse {
-    const state = this.challenges.getForAsset(challengeId);
+    const state = this.ensureChallenge(challengeId);
     if (!state?.sessionId) {
       return { verified: false, code: "CHALLENGE_NOT_FOUND" };
     }
@@ -523,6 +590,9 @@ export class V5Service {
           failureCount: behaviorData.failures,
         },
       });
+      if (state.sessionId) {
+        this.persistChallengeSession(state.sessionId);
+      }
       return {
         verified: false,
         code: result.failure.code,
@@ -539,6 +609,7 @@ export class V5Service {
           failureCount: behaviorData.failures,
         },
       });
+      this.persistChallengeSession(result.session.id);
       return {
         stepPassed: true,
         nextChallenge: this.challengeResult(result.nextState, publicOrigin),
@@ -563,13 +634,23 @@ export class V5Service {
       challengeBehaviors: behaviorData.items,
       failureCount: behaviorData.failures,
     });
+    const rolloutMode = this.rolloutMode(session.siteKey);
+    const effectiveDecision = this.effectiveDecision(
+      rolloutMode,
+      post.decision,
+      "post",
+    );
+    const rolloutReasonCodes =
+      effectiveDecision === post.decision
+        ? []
+        : [`ROLLOUT_${rolloutMode.toUpperCase()}`];
     const tokenPayload = decodeJwtPayload(result.receipt.token);
     const jti = String(tokenPayload.jti ?? "");
     if (!jti) {
       return { verified: false, code: "INVALID_TOKEN" };
     }
 
-    if (post.decision === "blocked") {
+    if (effectiveDecision === "blocked") {
       this.tokens.consume(jti);
       this.store.revokeToken(jti);
       const incident = this.createBanIncident(
@@ -577,19 +658,31 @@ export class V5Service {
         assessment,
         post.reasonCodes,
       );
+      if (assessment.challengeSessionId) {
+        this.store.deleteChallengeSnapshot(assessment.challengeSessionId);
+      }
       this.store.updateAssessment(assessment.id, {
         decision: "blocked",
+        observedDecision: post.decision,
+        effectiveDecision,
+        rolloutMode,
+        apiVersion: V5_API_VERSION,
         riskScore: post.riskScore,
         trustScore: post.trustScore,
         bns: post.scores.behaviorNaturalness,
         cacs: post.scores.challengeConsistency,
         ctms: post.scores.trajectoryMatch,
         confidence: post.scores.confidence,
-        reasonCodes: post.reasonCodes,
+        reasonCodes: [...post.reasonCodes, ...rolloutReasonCodes],
         data: {
           ...assessment.data,
           challengeBehaviors: behaviorData.items,
           failureCount: behaviorData.failures,
+          rollout: {
+            mode: rolloutMode,
+            observedDecision: post.decision,
+            effectiveDecision,
+          },
         },
       });
       this.store.updateSession(session.id, { status: "blocked" });
@@ -597,12 +690,15 @@ export class V5Service {
         decision: "blocked",
         incident,
         scores: post.scores,
-        reasonCodes: post.reasonCodes,
+        reasonCodes: [...post.reasonCodes, ...rolloutReasonCodes],
       };
     }
-    if (post.decision === "challenge") {
+    if (effectiveDecision === "challenge") {
       this.tokens.consume(jti);
       this.store.revokeToken(jti);
+      if (assessment.challengeSessionId) {
+        this.store.deleteChallengeSnapshot(assessment.challengeSessionId);
+      }
       const nextState = this.challenges.create(
         session.siteKey,
         session.action,
@@ -628,31 +724,44 @@ export class V5Service {
         });
       }
       const nextChallengeSessionId = nextState.sessionId;
+      this.persistChallengeSession(nextChallengeSessionId);
       this.store.updateAssessment(assessment.id, {
         decision: "challenge",
+        observedDecision: post.decision,
+        effectiveDecision,
+        rolloutMode,
+        apiVersion: V5_API_VERSION,
         riskScore: post.riskScore,
         trustScore: post.trustScore,
         bns: post.scores.behaviorNaturalness,
         cacs: post.scores.challengeConsistency,
         ctms: post.scores.trajectoryMatch,
         confidence: post.scores.confidence,
-        reasonCodes: post.reasonCodes,
+        reasonCodes: [...post.reasonCodes, ...rolloutReasonCodes],
         challengeSessionId: nextChallengeSessionId,
         data: {
           ...assessment.data,
           challengeBehaviors: behaviorData.items,
           failureCount: behaviorData.failures,
           nextChallengeSessionId,
+          rollout: {
+            mode: rolloutMode,
+            observedDecision: post.decision,
+            effectiveDecision,
+          },
         },
       });
       return {
         decision: "challenge",
         nextChallenge: this.challengeResult(nextState, publicOrigin),
         scores: post.scores,
-        reasonCodes: post.reasonCodes,
+        reasonCodes: [...post.reasonCodes, ...rolloutReasonCodes],
       };
     }
 
+    if (assessment.challengeSessionId) {
+      this.store.deleteChallengeSnapshot(assessment.challengeSessionId);
+    }
     const expiresAt = Number(tokenPayload.exp ?? 0) * 1000;
     const metadata = {
       assessmentId: assessment.id,
@@ -661,6 +770,10 @@ export class V5Service {
       scores: post.scores,
       policyVersion: this.v5.policyVersion,
       edgeVerification: assessment.edgeVerification,
+      apiVersion: V5_API_VERSION,
+      rolloutMode,
+      observedDecision: post.decision,
+      effectiveDecision,
     };
     this.store.registerToken({
       jti,
@@ -672,17 +785,26 @@ export class V5Service {
     });
     this.store.updateAssessment(assessment.id, {
       decision: "allow",
+      observedDecision: post.decision,
+      effectiveDecision,
+      rolloutMode,
+      apiVersion: V5_API_VERSION,
       riskScore: post.riskScore,
       trustScore: post.trustScore,
       bns: post.scores.behaviorNaturalness,
       cacs: post.scores.challengeConsistency,
       ctms: post.scores.trajectoryMatch,
       confidence: post.scores.confidence,
-      reasonCodes: post.reasonCodes,
+      reasonCodes: [...post.reasonCodes, ...rolloutReasonCodes],
       data: {
         ...assessment.data,
         challengeBehaviors: behaviorData.items,
         failureCount: behaviorData.failures,
+        rollout: {
+          mode: rolloutMode,
+          observedDecision: post.decision,
+          effectiveDecision,
+        },
       },
     });
     this.store.updateSession(session.id, { status: "verified" });
@@ -704,7 +826,7 @@ export class V5Service {
     challengeId: string,
     publicOrigin?: string,
   ): V5ChallengeResult | undefined {
-    const state = this.challenges.getForAsset(challengeId);
+    const state = this.ensureChallenge(challengeId);
     return state ? this.challengeResult(state, publicOrigin) : undefined;
   }
 
@@ -747,18 +869,42 @@ export class V5Service {
       input.rawBody,
     );
     this.requireAcceptableEdge(edgeVerification, Boolean(input.edge));
+    const rolloutMode = this.rolloutMode(input.siteKey);
     const fingerprintHash = this.hmac("fingerprint", input.fingerprint.compositeId);
     const activeBan = this.store.getActiveBan(fingerprintHash);
     if (activeBan) {
       const incident = this.store.getIncident(activeBan.incidentId);
+      const effectiveDecision = this.effectiveDecision(
+        rolloutMode,
+        "blocked",
+        "clearance",
+      );
       return {
-        decision: "blocked",
-        reasonCodes: activeBan.reasonCodes,
+        decision: effectiveDecision,
+        reasonCodes: [
+          ...activeBan.reasonCodes,
+          ...(effectiveDecision === "blocked"
+            ? []
+            : [`ROLLOUT_${rolloutMode.toUpperCase()}`]),
+        ],
         policyVersion: activeBan.policyVersion,
-        retryAfterSeconds: Math.max(
-          1,
-          Math.ceil((activeBan.expiresAt - Date.now()) / 1000),
-        ),
+        ...(effectiveDecision === "blocked"
+          ? {
+              retryAfterSeconds: Math.max(
+                1,
+                Math.ceil((activeBan.expiresAt - Date.now()) / 1000),
+              ),
+            }
+          : {}),
+        ...(effectiveDecision === "challenge"
+          ? {
+              gateUrl: this.gateUrl(
+                input.siteKey,
+                input.action,
+                input.origin,
+              ),
+            }
+          : {}),
         ...(incident ? { incident } : {}),
         edgeVerification,
       };
@@ -772,22 +918,44 @@ export class V5Service {
         input.fingerprint.compositeId,
       )
     ) {
+      const effectiveDecision = this.effectiveDecision(
+        rolloutMode,
+        "allow",
+        "clearance",
+      );
       return {
-        decision: "allow",
-        reasonCodes: [],
+        decision: effectiveDecision,
+        reasonCodes:
+          effectiveDecision === "allow"
+            ? []
+            : [`ROLLOUT_${rolloutMode.toUpperCase()}`],
         policyVersion: this.v5.policyVersion,
         edgeVerification,
       };
     }
-    const gate = new URL("/v5/gate", this.v5.publicOrigin);
-    gate.searchParams.set("siteKey", input.siteKey);
-    gate.searchParams.set("action", input.action);
-    gate.searchParams.set("origin", input.origin);
+    const effectiveDecision = this.effectiveDecision(
+      rolloutMode,
+      "challenge",
+      "clearance",
+    );
     return {
-      decision: "challenge",
-      reasonCodes: ["CLEARANCE_MISSING"],
+      decision: effectiveDecision,
+      reasonCodes: [
+        "CLEARANCE_MISSING",
+        ...(effectiveDecision === "challenge"
+          ? []
+          : [`ROLLOUT_${rolloutMode.toUpperCase()}`]),
+      ],
       policyVersion: this.v5.policyVersion,
-      gateUrl: gate.toString(),
+      ...(effectiveDecision === "challenge"
+        ? {
+            gateUrl: this.gateUrl(
+              input.siteKey,
+              input.action,
+              input.origin,
+            ),
+          }
+        : {}),
       edgeVerification,
     };
   }
@@ -818,21 +986,57 @@ export class V5Service {
     if (!site) {
       return { verified: false, code: "INVALID_SECRET" };
     }
-    const verified = this.tokens.verify(input.response, {
-      siteKey: site.key,
-      action: input.action,
-    });
+    const verified = this.tokens.verify(
+      input.response,
+      {
+        siteKey: site.key,
+        action: input.action,
+      },
+      { requireIssued: false },
+    );
     if (!verified.ok) {
       return { verified: false, code: verified.code };
     }
     const stored = this.store.getToken(verified.payload.jti);
-    if (!stored || stored.consumed) {
+    if (!stored) {
+      // Existing v1/v2/v4 widgets mint the same signed one-time token into the
+      // shared TokenService. Accept that token once at the v5 entry point so
+      // consumers can move their server contract first, then adopt the v5
+      // telemetry/challenge flow without a flag day.
+      if (!siteAllowsAction(site, verified.payload.action)) {
+        return { verified: false, code: "ACTION_NOT_ALLOWED" };
+      }
+      if (
+        !this.store.consumeLegacyToken(
+          verified.payload.jti,
+          verified.payload.exp * 1000,
+        )
+      ) {
+        return { verified: false, code: "TOKEN_REPLAYED" };
+      }
+      this.tokens.consume(verified.payload.jti);
+      return {
+        verified: true,
+        decision: "allow",
+        assuranceLevel: verified.payload.assuranceLevel,
+        policyVersion: this.v5.policyVersion,
+        riskBand: 8,
+        trustBand: 1,
+        reasonCodes: ["LEGACY_WIDGET_TOKEN_COMPAT"],
+        metadata: {
+          compatibility: "legacy-widget-token",
+          challengeTs: new Date(verified.payload.iat * 1000).toISOString(),
+        },
+      };
+    }
+    if (stored.consumed) {
       this.tokens.consume(verified.payload.jti);
       return { verified: false, code: "TOKEN_REPLAYED" };
     }
-    if (!this.tokens.consume(verified.payload.jti) || !this.store.consumeToken(verified.payload.jti)) {
+    if (!this.store.consumeToken(verified.payload.jti)) {
       return { verified: false, code: "TOKEN_REPLAYED" };
     }
+    this.tokens.consume(verified.payload.jti);
     const trustScore = Number(stored.metadata.trustScore ?? 0);
     const riskScore = Number(stored.metadata.riskScore ?? 100);
     const trustBand = Math.max(1, Math.min(8, Math.ceil(trustScore / 12.5) || 1));
@@ -877,7 +1081,7 @@ export class V5Service {
       keyId: input.edge.keyId,
       status: input.status ?? "healthy",
       activeConnections: input.activeConnections ?? 0,
-      configVersion: input.configVersion ?? "v5.1-draft.1",
+      configVersion: input.configVersion ?? "v5.2",
       lastSeenAt: Date.now(),
     });
     return {
@@ -885,7 +1089,7 @@ export class V5Service {
       serverTime: new Date().toISOString(),
       recommendedHeartbeatSeconds: 30,
       policyVersion: this.v5.policyVersion,
-      configVersion: input.configVersion ?? "v5.1-draft.1",
+      configVersion: input.configVersion ?? "v5.2",
     };
   }
 
@@ -907,6 +1111,69 @@ export class V5Service {
           now - entry.lastSeenAt > staleAfterMs ? "stale" : entry.status,
         lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
       }));
+  }
+
+  rolloutPolicy(): {
+    default: V5RolloutMode;
+    bySite: Record<string, V5RolloutMode>;
+  } {
+    return {
+      default: this.v5.rolloutDefault,
+      bySite: Object.fromEntries(
+        this.config.sites.map((site) => [
+          site.key,
+          this.rolloutMode(site.key),
+        ]),
+      ),
+    };
+  }
+
+  metrics(input: {
+    siteKey: string;
+    headers: Record<string, string | string[] | undefined>;
+    since: number;
+    until: number;
+  }): V5MetricsSummary & {
+    apiVersion: typeof V5_API_VERSION;
+    siteKey: string;
+    window: { from: string; to: string };
+    rolloutMode: V5RolloutMode;
+  } {
+    const site = getSite(this.config, input.siteKey);
+    if (!site || !secretsMatch(site.secret, authorizationSecret(input.headers))) {
+      throw Object.assign(new Error("UNAUTHORIZED"), {
+        statusCode: 401,
+        code: "UNAUTHORIZED",
+      });
+    }
+    return {
+      apiVersion: V5_API_VERSION,
+      siteKey: site.key,
+      window: {
+        from: new Date(input.since).toISOString(),
+        to: new Date(input.until).toISOString(),
+      },
+      rolloutMode: this.rolloutMode(site.key),
+      ...this.store.assessmentMetrics(site.key, input.since, input.until),
+    };
+  }
+
+  ready(): {
+    status: "ready";
+    database: "ok";
+    rolloutDefault: V5RolloutMode;
+  } {
+    if (!this.store.ready()) {
+      throw Object.assign(new Error("V5_STORE_NOT_READY"), {
+        statusCode: 503,
+        code: "V5_STORE_NOT_READY",
+      });
+    }
+    return {
+      status: "ready",
+      database: "ok",
+      rolloutDefault: this.v5.rolloutDefault,
+    };
   }
 
   incident(id: string): V5IncidentRecord | undefined {
@@ -1022,6 +1289,86 @@ export class V5Service {
       });
     }
     return session;
+  }
+
+  private rolloutMode(siteKey: string): V5RolloutMode {
+    return this.v5.rolloutBySite[siteKey] ?? this.v5.rolloutDefault;
+  }
+
+  private effectiveDecision(
+    mode: V5RolloutMode,
+    observedDecision: V5Decision,
+    phase: "pre" | "post" | "clearance",
+  ): V5Decision {
+    if (mode === "off" || mode === "shadow") {
+      return phase === "post" ? "allow" : "observe";
+    }
+    if (mode === "challenge" && observedDecision === "blocked") {
+      return "challenge";
+    }
+    return observedDecision;
+  }
+
+  private gateUrl(siteKey: string, action: string, origin: string): string {
+    const gate = new URL("/v5/gate", this.v5.publicOrigin);
+    gate.searchParams.set("siteKey", siteKey);
+    gate.searchParams.set("action", action);
+    gate.searchParams.set("origin", origin);
+    return gate.toString();
+  }
+
+  private ensureChallenge(challengeId: string): ChallengeState | undefined {
+    const active = this.challenges.getForAsset(challengeId);
+    if (active) {
+      return active;
+    }
+    const snapshot = this.store.getChallengeSnapshotByChallengeId(challengeId);
+    if (!snapshot) {
+      return undefined;
+    }
+    if (!this.challenges.restoreSession(snapshot)) {
+      this.store.deleteChallengeSnapshot(snapshot.session.id);
+      return undefined;
+    }
+    return this.challenges.getForAsset(challengeId);
+  }
+
+  restoreChallenge(challengeId: string): ChallengeState | undefined {
+    return this.ensureChallenge(challengeId);
+  }
+
+  restoreSession(sessionId: string): boolean {
+    if (this.challenges.getSession(sessionId)) {
+      return true;
+    }
+    const snapshot = this.store.getChallengeSnapshotBySessionId(sessionId);
+    if (!snapshot) {
+      return false;
+    }
+    if (!this.challenges.restoreSession(snapshot)) {
+      this.store.deleteChallengeSnapshot(sessionId);
+      return false;
+    }
+    return Boolean(this.challenges.currentState(sessionId));
+  }
+
+  saveSession(sessionId: string): void {
+    this.persistChallengeSession(sessionId);
+  }
+
+  private persistChallengeSession(sessionId: string): void {
+    const snapshot: ChallengeSessionSnapshot | undefined =
+      this.challenges.snapshotSession(sessionId);
+    if (!snapshot) {
+      this.store.deleteChallengeSnapshot(sessionId);
+      return;
+    }
+    this.store.saveChallengeSnapshot(
+      sessionId,
+      snapshot.challenges.map((state) => state.id),
+      snapshot,
+      snapshot.session.expiresAt,
+    );
   }
 
   private requireAcceptableEdge(

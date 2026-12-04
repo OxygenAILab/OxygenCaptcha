@@ -8,10 +8,33 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 stage="/tmp/oxygenchallenge-v5-test-$stamp"
 dist_backup="$root/dist.backup-shield-$stamp"
 env_backup="$root/.env.backup-shield-$stamp"
+package_backup="$root/package.json.backup-shield-$stamp"
+lock_backup="$root/package-lock.json.backup-shield-$stamp"
 
 install -d -m 0750 "$stage"
 tar -xzf "$archive" -C "$stage"
+for asset in dist/server.js dist/shield.js dist/public/guard.js \
+  dist/public/widget.js dist/public/frame.js dist/public/openapi.v5.2.json; do
+  if [[ ! -s "$stage/$asset" ]]; then
+    echo "ARCHIVE_MISSING_ASSET $asset" >&2
+    exit 1
+  fi
+done
 cp -a "$root/.env" "$env_backup"
+cp -a "$root/package.json" "$package_backup"
+cp -a "$root/package-lock.json" "$lock_backup"
+
+rollback() {
+  set +e
+  if [[ -d "$root/dist" ]]; then mv "$root/dist" "$root/dist.failed-shield-$stamp"; fi
+  if [[ -d "$dist_backup" ]]; then mv "$dist_backup" "$root/dist"; fi
+  if [[ -f "$env_backup" ]]; then cp -a "$env_backup" "$root/.env"; chmod 0600 "$root/.env"; fi
+  if [[ -f "$package_backup" ]]; then cp -a "$package_backup" "$root/package.json"; fi
+  if [[ -f "$lock_backup" ]]; then cp -a "$lock_backup" "$root/package-lock.json"; fi
+  systemctl daemon-reload
+  systemctl restart oxygenchallenge-v5-test.service || true
+}
+trap 'status=$?; if [[ "$status" -ne 0 ]]; then rollback; fi' EXIT
 
 EDGE_PUBLIC_KEY="$edge_public_key" python3 - "$root/.env" <<'PY'
 import datetime
@@ -40,6 +63,8 @@ updates = {
     "OXY_V5_EDGE_KEYS_JSON": json.dumps(keys, separators=(",", ":")),
     "OXY_V5_EDGE_REQUIRED": "true",
     "OXY_V5_SHIELD_REQUIRED": "true",
+    "OXY_V5_AUDIT_RETENTION_DAYS": "30",
+    "OXY_V5_ROLLOUT_MODE": "enforce",
 }
 seen = set()
 result = []
@@ -78,13 +103,12 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 if [[ "$healthy" -ne 1 ]]; then
-  mv "$root/dist" "$root/dist.failed-shield-$stamp"
-  mv "$dist_backup" "$root/dist"
-  cp -a "$env_backup" "$root/.env"
-  systemctl restart oxygenchallenge-v5-test.service
+  rollback
+  trap - EXIT
   echo "V5_TEST_UPGRADE_ROLLED_BACK" >&2
   exit 1
 fi
-curl -fsS -H "X-Oxygen-Challenge-API-Version: 5.1" http://127.0.0.1:8795/v5/meta >/dev/null
+curl -fsS -H "X-Oxygen-Challenge-API-Version: 5.2" http://127.0.0.1:8795/v5/meta >/dev/null
+trap - EXIT
 rm -rf "$stage"
 echo "V5_TEST_UPGRADE_OK stamp=$stamp"

@@ -34,11 +34,14 @@ export type V5EdgeKey = {
   notAfter?: string;
 };
 
+export type V5RolloutMode = "off" | "shadow" | "challenge" | "enforce";
+
 export type V5Config = {
   databaseFile: string;
   publicOrigin: string;
   policyVersion: string;
   sessionTtlSeconds: number;
+  auditRetentionDays: number;
   clearanceTtlSeconds: number;
   clearanceSecret: Buffer;
   edgeMaxSkewSeconds: number;
@@ -54,6 +57,8 @@ export type V5Config = {
   banTrustThreshold: number;
   minChallengeSteps: number;
   maxChallengeSteps: number;
+  rolloutDefault: V5RolloutMode;
+  rolloutBySite: Record<string, V5RolloutMode>;
   testChallengeTypes?: ChallengeType[];
 };
 

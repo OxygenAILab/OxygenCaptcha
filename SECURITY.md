@@ -22,18 +22,23 @@ Relevant reports include:
 - Origin allow-list bypass for `/v1/challenges` or `/embed`.
 - Cross-site scripting in the challenge widget.
 - Secret leakage in the repository or build artifacts.
-- Unbounded memory growth or rate-limit bypass.
+- Unbounded telemetry/SQLite growth or rate-limit bypass.
 
 The following are known limitations, not vulnerabilities by themselves:
 
 - Vision models can solve screenshot-based challenges.
 - Automated browsers can synthesize keyboard and pointer events.
 - Calculation challenges are easy for computers.
-- The current in-memory store is not suitable for multi-instance deployment.
+- v1/v2/v4 challenge state is in-memory, and v5.2 is a single-node SQLite deployment;
+  neither is suitable for multi-instance deployment without Redis/Valkey and
+  PostgreSQL migration.
+- BNS/CACS/CTMS are uncalibrated heuristic-v0 signals and must not be treated as
+  production-calibrated ML decisions.
 - Camera and microphone challenges require explicit user permission and have dedicated
   accessibility fallbacks.
 
 ## Supported Versions
 
-Security fixes are applied to the latest release line. `v26.0-alpha.*` releases are pre-release
-software and should be evaluated before production use.
+Security fixes are applied to the latest release line. The current line is `v26.0.x`;
+`v26.0.x` pre-release artifacts and shadow-mode deployments should be evaluated before
+enabling enforcement.

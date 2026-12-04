@@ -16,6 +16,7 @@ import {
   Volume2,
 } from "lucide";
 import { zzfx } from "zzfx";
+import oxygenMarkUrl from "../../public/oxygenmark.png";
 import {
   FilesetResolver,
   HandLandmarker,
@@ -487,7 +488,7 @@ function showSuccessState(): void {
           <span class="oc-entry-check-box"></span>
         </span>
         <span class="oc-entry-label">验证通过</span>
-        <img class="oc-entry-mark" src="/oxygenmark.png" alt="Oxygen">
+        <img class="oc-entry-mark" src="${oxygenMarkUrl}" alt="Oxygen">
       </div>
       <div class="oc-entry-brand is-success"><span>Oxygen Challenge</span></div>
     </section>`;
@@ -879,7 +880,7 @@ function initHumanCheck(): void {
   }
   const minimum = Number.parseInt(humanCheck.dataset.minDwell ?? "700", 10);
   const observedAt = performance.now();
-  humanInput.addEventListener("change", () => {
+  const markChecked = () => {
     if (!humanInput.checked) {
       submit.disabled = true;
       return;
@@ -890,6 +891,12 @@ function initHumanCheck(): void {
       submit.disabled = false;
       setStatus("交互检查完成。", "success");
     }, remaining);
+  };
+  humanInput.addEventListener("change", markChecked);
+  humanInput.addEventListener("click", () => {
+    if (humanInput.checked) {
+      markChecked();
+    }
   });
 }
 

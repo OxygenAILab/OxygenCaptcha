@@ -11,6 +11,10 @@ const base = (
 ).replace(/\/$/, "");
 const keyId = process.env.OXY_V5_EDGE_KEY_ID ?? "edge-hk-test-01";
 const nodeId = process.env.OXY_V5_EDGE_NODE_ID ?? "edge-hk-test-01";
+const shieldKeyId =
+  process.env.OXY_V5_SHIELD_KEY_ID ??
+  process.env.OXY_V5_EDGE_KEY_ID ??
+  "edge-hk-test-01";
 const privateKeyPath = process.env.OXY_V5_EDGE_PRIVATE_KEY;
 if (!privateKeyPath) {
   throw new Error("OXY_V5_EDGE_PRIVATE_KEY is required");
@@ -78,7 +82,7 @@ function headersFor(
   const observedAt = new Date();
   const proof = signShieldProof(
     {
-      keyId: edge.keyId,
+      keyId: shieldKeyId,
       timestamp: observedAt.toISOString(),
       nonce: randomBytes(18).toString("base64url"),
     },
@@ -93,7 +97,7 @@ function headersFor(
   );
   return {
     "Content-Type": "application/json",
-    "X-Oxygen-Challenge-API-Version": "5.1",
+    "X-Oxygen-Challenge-API-Version": "5.2",
     "X-OC-Edge-Key-Id": edge.keyId,
     "X-OC-Edge-Timestamp": edge.timestamp,
     "X-OC-Edge-Nonce": edge.nonce,
@@ -149,7 +153,7 @@ const heartbeatBody = JSON.stringify({
   edge: heartbeatEdge,
   status: "healthy",
   activeConnections: 0,
-  configVersion: "v5.1-smoke",
+  configVersion: "v5.2-smoke",
 });
 const heartbeat = await request(
   "/v5/edge/heartbeat",

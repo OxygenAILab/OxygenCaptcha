@@ -25,9 +25,12 @@ V5_KEYS = {
     "OXY_V5_PUBLIC_ORIGIN",
     "OXY_V5_DATABASE_FILE",
     "OXY_V5_CLEARANCE_SECRET",
+    "OXY_V5_AUDIT_RETENTION_DAYS",
     "OXY_V5_EDGE_KEYS_JSON",
     "OXY_V5_EDGE_REQUIRED",
     "OXY_V5_SHIELD_REQUIRED",
+    "OXY_V5_ROLLOUT_MODE",
+    "OXY_V5_ROLLOUT_JSON",
     "OXY_V5_BAN_ENABLED",
     "OXY_V5_TEST_MODE",
     "OXY_V5_TEST_CHALLENGE_TYPES",
@@ -71,9 +74,12 @@ def merged_env(existing: str, state: dict[str, str]) -> str:
         "OXY_V5_PUBLIC_ORIGIN": state["origin"],
         "OXY_V5_DATABASE_FILE": "/opt/oxygenchallenge/data/v5.sqlite",
         "OXY_V5_CLEARANCE_SECRET": state["clearanceSecret"],
+        "OXY_V5_AUDIT_RETENTION_DAYS": "30",
         "OXY_V5_EDGE_KEYS_JSON": "{}",
         "OXY_V5_EDGE_REQUIRED": "false",
         "OXY_V5_SHIELD_REQUIRED": "false",
+        "OXY_V5_ROLLOUT_MODE": "shadow",
+        "OXY_V5_ROLLOUT_JSON": "{}",
         "OXY_V5_BAN_ENABLED": "false",
         "OXY_V5_TEST_MODE": "false",
         "OXY_V5_TEST_CHALLENGE_TYPES": "",
@@ -89,6 +95,8 @@ def merged_env(existing: str, state: dict[str, str]) -> str:
         "OXY_V5_EDGE_KEYS_JSON",
         "OXY_V5_EDGE_REQUIRED",
         "OXY_V5_SHIELD_REQUIRED",
+        "OXY_V5_ROLLOUT_MODE",
+        "OXY_V5_ROLLOUT_JSON",
         "OXY_V5_BAN_ENABLED",
     ):
         if key in existing_values:
@@ -122,31 +130,51 @@ def main() -> None:
     )
     try:
         sftp = client.open_sftp()
+        sftp.get_channel().settimeout(180)
         try:
             with sftp.file(f"{REMOTE_ROOT}/.env", "r") as remote_env:
                 existing = remote_env.read().decode("utf-8")
-            sftp.putfo(archive_project(), REMOTE_ARCHIVE)
+            archive = archive_project()
+            sftp.putfo(
+                archive,
+                REMOTE_ARCHIVE,
+                file_size=archive.getbuffer().nbytes,
+                confirm=True,
+            )
             with sftp.file(REMOTE_ENV, "w") as remote_merged_env:
                 remote_merged_env.write(merged_env(existing, state))
+            sftp.chmod(REMOTE_ENV, 0o600)
         finally:
             sftp.close()
 
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         dist_backup = f"{REMOTE_ROOT}/dist.backup-v5-{stamp}"
         env_backup = f"{REMOTE_ROOT}/.env.backup-v5-{stamp}"
+        package_backup = f"{REMOTE_ROOT}/package.json.backup-v5-{stamp}"
+        lock_backup = f"{REMOTE_ROOT}/package-lock.json.backup-v5-{stamp}"
         command = f"""
-set -eu
+set -euo pipefail
+stamp="{stamp}"
 root="{REMOTE_ROOT}"
 archive="{REMOTE_ARCHIVE}"
 new_env="{REMOTE_ENV}"
 dist_backup="{dist_backup}"
 env_backup="{env_backup}"
+package_backup="{package_backup}"
+lock_backup="{lock_backup}"
 work="/tmp/oxygenchallenge-v5-production"
 rm -rf "$work"
 mkdir -p "$work"
 tar -xzf "$archive" -C "$work"
 install -d -o oxygenchallenge -g oxygenchallenge -m 0750 "$root/data"
+db_backup="$root/data/v5.sqlite.backup-v5-$stamp"
+if [[ -s "$root/data/v5.sqlite" ]]; then
+  sqlite3 "$root/data/v5.sqlite" ".backup '$db_backup'"
+  chmod 0600 "$db_backup"
+fi
 cp -a "$root/.env" "$env_backup"
+cp -a "$root/package.json" "$package_backup"
+cp -a "$root/package-lock.json" "$lock_backup"
 if [ -d "$root/dist" ]; then mv "$root/dist" "$dist_backup"; fi
 mv "$work/dist" "$root/dist"
 install -o oxygenchallenge -g oxygenchallenge -m 0640 "$work/package.json" "$root/package.json"
@@ -166,7 +194,7 @@ fi
 curl -fsS http://127.0.0.1:8791/v1/meta >/dev/null
 curl -fsS http://127.0.0.1:8791/v2/meta >/dev/null
 curl -fsS http://127.0.0.1:8791/v4/meta >/dev/null
-curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.1' http://127.0.0.1:8791/v5/meta >/dev/null
+curl -fsS -H 'X-Oxygen-Challenge-API-Version: 5.2' http://127.0.0.1:8791/v5/meta >/dev/null
 echo "v5 production v1/v2/v4/v5 endpoints healthy"
 rm -f "$archive" "$new_env"
 rm -rf "$work"
@@ -181,9 +209,13 @@ set -eu
 root="{REMOTE_ROOT}"
 dist_backup="{dist_backup}"
 env_backup="{env_backup}"
+package_backup="{package_backup}"
+lock_backup="{lock_backup}"
 if [ -d "$root/dist" ]; then mv "$root/dist" "$root/dist.failed-v5-{stamp}"; fi
 if [ -d "$dist_backup" ]; then mv "$dist_backup" "$root/dist"; fi
 if [ -f "$env_backup" ]; then install -o oxygenchallenge -g oxygenchallenge -m 0600 "$env_backup" "$root/.env"; fi
+if [ -f "$package_backup" ]; then install -o oxygenchallenge -g oxygenchallenge -m 0640 "$package_backup" "$root/package.json"; fi
+if [ -f "$lock_backup" ]; then install -o oxygenchallenge -g oxygenchallenge -m 0640 "$lock_backup" "$root/package-lock.json"; fi
 systemctl restart oxygenchallenge
 """
             _, rollback_stdout, rollback_stderr = client.exec_command(

@@ -58,7 +58,7 @@ SVG 只包含正确数字的反色路径，不含 `<text>`，因此：
 - 开放平台 secret 使用 AES-256-GCM 加密落盘；OxygenAccount OIDC 使用 Authorization
   Code + PKCE、HttpOnly 会话和 CSRF 校验。
 
-## v5.1 盾层
+## v5.2 盾层与灰度
 
 - `v5-captcha.oxygenai.top` 只接受经过 Cloudflare 的流量；HK2 公网 IP 直连返回
   `403`。
@@ -74,6 +74,12 @@ SVG 只包含正确数字的反色路径，不含 `<text>`，因此：
   上游不可用返回 `502`，不会降级为无盾直连。
 - HK2 位于 Cloudflare 之后，因此当前不宣称浏览器 JA4、JA4H、HTTP/2 SETTINGS
   或代理跳 TLS 指纹等同于浏览器原始指纹。
+- v5.2 支持 `off/shadow/challenge/enforce` 按站点灰度。生产默认 `shadow`：
+  observed decision 会记录，但有效决策为 `observe`，不会强制挑战、封禁或签发
+  clearance；只有站点显式切换 `challenge` 或 `enforce` 才执行对应策略。
+- SQLite 持久化 session、assessment、token、challenge snapshot、nonce、incident、
+  ban 与灰度指标；`/v5/readyz` 只检查存储 readiness，`/v5/metrics/summary` 使用
+  site secret 查询 shadow 分布。生产封禁默认保持关闭。
 
 ## 当前不能防住
 
@@ -91,7 +97,8 @@ SVG 只包含正确数字的反色路径，不含 `<text>`，因此：
 - 声音由服务端程序合成，不包含第三方录音。
 - 手部动作与朗读题只在用户主动点击后请求麦克风和摄像头权限；拒绝权限时提供无障碍替代。
 - 仅保存 Challenge 状态、结果、风险事件和短期令牌消费状态。
-- 当前存储为单进程内存；进程重启会让未完成 Challenge 失效。
+- 旧版 v1/v2/v4 的未完成 Challenge 仍保存在单进程内存，进程重启会失效；
+  v5.2 的未过期 Challenge snapshot 与一次性消费状态持久化在 SQLite，并可在重启后恢复。
 - 当前会话最多 5 分钟，完成过程中每个步骤共享同一过期时间。
 
 ## 媒体题后续门槛

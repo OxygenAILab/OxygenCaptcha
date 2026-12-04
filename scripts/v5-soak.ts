@@ -88,7 +88,7 @@ function headersFor(
   );
   return {
     "Content-Type": "application/json",
-    "X-Oxygen-Challenge-API-Version": "5.1",
+    "X-Oxygen-Challenge-API-Version": "5.2",
     "X-OC-Edge-Key-Id": edge.keyId,
     "X-OC-Edge-Timestamp": edge.timestamp,
     "X-OC-Edge-Nonce": edge.nonce,
@@ -133,7 +133,7 @@ while (Date.now() < deadline) {
     if (health.status !== 200) failures.push(`health:${health.status}`);
 
     const meta = await request("/v5/meta", {
-      headers: { "X-Oxygen-Challenge-API-Version": "5.1" },
+      headers: { "X-Oxygen-Challenge-API-Version": "5.2" },
     });
     latencies.push(meta.ms);
     if (meta.status !== 200) failures.push(`meta:${meta.status}`);
@@ -172,7 +172,7 @@ while (Date.now() < deadline) {
         edge: heartbeatEdge,
         status: "healthy",
         activeConnections: 0,
-        configVersion: "v5.1-soak",
+        configVersion: "v5.2-soak",
       });
       const heartbeat = await request("/v5/edge/heartbeat", {
         method: "POST",
@@ -194,7 +194,7 @@ while (Date.now() < deadline) {
 
 const elapsedSeconds = (Date.now() - startedAt) / 1000;
 const summary = {
-  result: failures.length === 0 ? "v5.1 soak passed" : "v5.1 soak failed",
+  result: failures.length === 0 ? "v5.2 soak passed" : "v5.2 soak failed",
   base,
   rounds,
   elapsedSeconds,

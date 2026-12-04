@@ -6,6 +6,7 @@ import type {
   SiteConfig,
   V5Config,
   V5EdgeKey,
+  V5RolloutMode,
 } from "./types.js";
 
 const siteSchema = z.object({
@@ -98,7 +99,14 @@ function booleanFromEnv(value: string | undefined, fallback = false): boolean {
   if (value === undefined || value === "") {
     return fallback;
   }
-  return ["1", "true", "yes", "on"].includes(value.toLowerCase());
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+  throw new Error(`Invalid boolean value: ${value}`);
 }
 
 function parseV5EdgeKeys(value: string | undefined): Record<string, V5EdgeKey> {
@@ -169,6 +177,58 @@ const DEFAULT_V5_BAN_LADDER = [
   315_360_000,
 ];
 
+const V5_ROLLOUT_MODES: V5RolloutMode[] = [
+  "off",
+  "shadow",
+  "challenge",
+  "enforce",
+];
+
+function parseRolloutMode(
+  value: string | undefined,
+  fallback: V5RolloutMode,
+): V5RolloutMode {
+  if (!value?.trim()) {
+    return fallback;
+  }
+  if (!V5_ROLLOUT_MODES.includes(value.trim() as V5RolloutMode)) {
+    throw new Error(
+      `V5 rollout mode must be one of ${V5_ROLLOUT_MODES.join(", ")}`,
+    );
+  }
+  return value.trim() as V5RolloutMode;
+}
+
+function parseRolloutBySite(
+  value: string | undefined,
+): Record<string, V5RolloutMode> {
+  if (!value?.trim()) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("OXY_V5_ROLLOUT_JSON must be valid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("OXY_V5_ROLLOUT_JSON must be an object keyed by siteKey");
+  }
+  const rollout: Record<string, V5RolloutMode> = {};
+  for (const [siteKey, mode] of Object.entries(
+    parsed as Record<string, unknown>,
+  )) {
+    if (
+      typeof mode !== "string" ||
+      !V5_ROLLOUT_MODES.includes(mode as V5RolloutMode)
+    ) {
+      throw new Error(`Invalid v5 rollout mode for site ${siteKey}`);
+    }
+    rollout[siteKey] = mode as V5RolloutMode;
+  }
+  return rollout;
+}
+
 function parseBanLadder(value: string | undefined): number[] {
   if (!value?.trim()) {
     return DEFAULT_V5_BAN_LADDER;
@@ -219,6 +279,7 @@ function v5Config(
   nodeEnv: AppConfig["nodeEnv"],
   publicOrigin: string,
   platformDataFile: string,
+  sites: SiteConfig[],
 ): V5Config | undefined {
   if (!booleanFromEnv(env.OXY_V5_ENABLED)) {
     return undefined;
@@ -245,17 +306,51 @@ function v5Config(
   if (shieldRequired && Object.keys(edgeKeys).length === 0) {
     throw new Error("OXY_V5_SHIELD_REQUIRED requires at least one registered edge key");
   }
+  const rolloutDefault = parseRolloutMode(
+    env.OXY_V5_ROLLOUT_MODE,
+    nodeEnv === "production" ? "shadow" : "enforce",
+  );
+  const rolloutBySite = parseRolloutBySite(env.OXY_V5_ROLLOUT_JSON);
+  const knownSites = new Set(sites.map((site) => site.key));
+  for (const siteKey of Object.keys(rolloutBySite)) {
+    if (!knownSites.has(siteKey)) {
+      throw new Error(`OXY_V5_ROLLOUT_JSON contains unknown site key: ${siteKey}`);
+    }
+  }
+  const minChallengeSteps = integerFromEnv(
+    env.OXY_V5_MIN_CHALLENGE_STEPS,
+    3,
+    3,
+    8,
+  );
+  const maxChallengeSteps = integerFromEnv(
+    env.OXY_V5_MAX_CHALLENGE_STEPS,
+    8,
+    3,
+    8,
+  );
+  if (minChallengeSteps > maxChallengeSteps) {
+    throw new Error(
+      "OXY_V5_MIN_CHALLENGE_STEPS cannot exceed OXY_V5_MAX_CHALLENGE_STEPS",
+    );
+  }
   return {
     databaseFile:
       env.OXY_V5_DATABASE_FILE?.trim() ||
       platformDataFile.replace(/platform\.json$/i, "v5.sqlite"),
     publicOrigin: (env.OXY_V5_PUBLIC_ORIGIN?.trim() || publicOrigin).replace(/\/$/, ""),
-    policyVersion: env.OXY_V5_POLICY_VERSION?.trim() || "2026-12-03.1",
+    policyVersion: env.OXY_V5_POLICY_VERSION?.trim() || "2026-12-04.2",
     sessionTtlSeconds: integerFromEnv(
       env.OXY_V5_SESSION_TTL_SECONDS,
       900,
       60,
       3600,
+    ),
+    auditRetentionDays: integerFromEnv(
+      env.OXY_V5_AUDIT_RETENTION_DAYS,
+      30,
+      1,
+      365,
     ),
     clearanceTtlSeconds: integerFromEnv(
       env.OXY_V5_CLEARANCE_TTL_SECONDS,
@@ -295,8 +390,10 @@ function v5Config(
       0,
       100,
     ),
-    minChallengeSteps: integerFromEnv(env.OXY_V5_MIN_CHALLENGE_STEPS, 3, 3, 8),
-    maxChallengeSteps: integerFromEnv(env.OXY_V5_MAX_CHALLENGE_STEPS, 8, 3, 8),
+    minChallengeSteps,
+    maxChallengeSteps,
+    rolloutDefault,
+    rolloutBySite,
     ...(testChallengeTypes ? { testChallengeTypes } : {}),
   };
 }
@@ -317,6 +414,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     (nodeEnv === "production"
       ? "/opt/oxygenchallenge/data/platform.json"
       : ".data/platform.json");
+  const sites = parseSites(env.OXY_SITES_JSON, nodeEnv);
+  const v5 = v5Config(env, nodeEnv, publicOrigin, platformDataFile, sites);
   return {
     nodeEnv,
     host: env.HOST ?? "127.0.0.1",
@@ -326,7 +425,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     tokenTtlSeconds: integerFromEnv(env.TOKEN_TTL_SECONDS, 120, 30, 300),
     maxAttempts: integerFromEnv(env.MAX_ATTEMPTS, 3, 1, 5),
     rateLimitMax: integerFromEnv(env.RATE_LIMIT_MAX, 120, 10, 10_000),
-    sites: parseSites(env.OXY_SITES_JSON, nodeEnv),
+    sites,
     ...(seed ? { tokenSeed: seed } : nodeEnv === "development" ? { tokenSeed: randomBytes(32) } : {}),
     ...(env.TURNSTILE_SITE_KEY ? { turnstileSiteKey: env.TURNSTILE_SITE_KEY } : {}),
     ...(env.TURNSTILE_SECRET_KEY ? { turnstileSecretKey: env.TURNSTILE_SECRET_KEY } : {}),
@@ -341,9 +440,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(env.OXYGENACCOUNT_CLIENT_SECRET
       ? { oxygenAccountClientSecret: env.OXYGENACCOUNT_CLIENT_SECRET }
       : {}),
-    ...(() => {
-      const value = v5Config(env, nodeEnv, publicOrigin, platformDataFile);
-      return value ? { v5: value } : {};
-    })(),
+    ...(v5 ? { v5 } : {}),
   };
 }

@@ -24,6 +24,7 @@ const v5: V5Config = {
   publicOrigin: `https://${host}`,
   policyVersion: "2026-12-03.1-smoke",
   sessionTtlSeconds: 300,
+  auditRetentionDays: 30,
   clearanceTtlSeconds: 120,
   clearanceSecret: randomBytes(32),
   edgeMaxSkewSeconds: 30,
@@ -45,6 +46,8 @@ const v5: V5Config = {
   banTrustThreshold: 25,
   minChallengeSteps: 3,
   maxChallengeSteps: 8,
+  rolloutDefault: "enforce",
+  rolloutBySite: {},
   testChallengeTypes: ["human_check", "semantic_pick", "rotate_align"],
 };
 const config: AppConfig = {
@@ -113,7 +116,7 @@ function shieldHeaders(extra: Record<string, string> = {}): Record<string, strin
     "x-oc-shield-sni": host,
     "user-agent":
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36",
-    "x-oxygen-challenge-api-version": "5.1",
+    "x-oxygen-challenge-api-version": "5.2",
     ...extra,
   };
 }
@@ -215,7 +218,7 @@ try {
       host,
       origin: "https://app.test",
       "content-type": "application/json",
-      "x-oxygen-challenge-api-version": "5.1",
+      "x-oxygen-challenge-api-version": "5.2",
     },
     body: JSON.stringify(payload),
   });
@@ -273,7 +276,7 @@ try {
   await expectStatus(unavailable, 502, "upstream unavailable");
 
   console.log(JSON.stringify({
-    result: "v5.1 shield smoke passed",
+    result: "v5.2 shield smoke passed",
     sessionId: throughBody.sessionId,
     edgeNode: throughBody.edgeVerification.nodeId,
     directStatus: direct.status,

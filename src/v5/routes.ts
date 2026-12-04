@@ -15,6 +15,9 @@ import {
 } from "./shield-proof.js";
 import type { V5Store } from "./store.js";
 
+const V5_REQUIRED_VERSION = "5.2";
+const SUPPORTED_V5_VERSIONS = ["5.1", "5.2"] as const;
+
 const optionalNumber = z.number().finite().optional();
 
 const pointerWindowSchema = z
@@ -229,17 +232,30 @@ const appealSchema = z.object({
   message: z.string().min(10).max(4000),
 });
 
+const metricsSchema = z.object({
+  siteKey: z.string().min(3).max(128),
+  since: z.string().datetime().optional(),
+  until: z.string().datetime().optional(),
+});
+
 async function apiVersionRequired(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
   const value = request.headers["x-oxygen-challenge-api-version"];
   const normalized = Array.isArray(value) ? value[0] : value;
-  if (normalized !== "5.1") {
+  if (
+    !normalized ||
+    !SUPPORTED_V5_VERSIONS.includes(
+      normalized as (typeof SUPPORTED_V5_VERSIONS)[number],
+    )
+  ) {
     await reply.code(426).send({
       error: "api_version_required",
-      required_version: "5.1",
+      required_version: V5_REQUIRED_VERSION,
+      supported_versions: SUPPORTED_V5_VERSIONS,
     });
+    return;
   }
 }
 
@@ -356,13 +372,14 @@ export function registerV5Routes(
 
   app.get("/v5/meta", async () => ({
     name: "OxygenChallenge",
-    version: "26.0.12-v5.1-shield.1",
-    apiVersion: "5.1",
+    version: "26.0.13-v5.2.0",
+    apiVersion: V5_REQUIRED_VERSION,
     apiMajor: 5,
-    apiMinor: 1,
+    apiMinor: 2,
+    supportedApiVersions: SUPPORTED_V5_VERSIONS,
     policyVersion: v5.policyVersion,
-    modelVersion: "heuristic-2026-12-03.1",
-    schemaVersion: "5.1.0-shield.1",
+    modelVersion: "heuristic-2026-12-04.1",
+    schemaVersion: "5.2.0",
     banLadderVersion: "2026-11-29.1",
     challengeFloor: v5.minChallengeSteps,
     edgeSupported: true,
@@ -373,10 +390,22 @@ export function registerV5Routes(
       ? ["request-integrity", "source-ip", "country", "ua-shape"]
       : ["ja4", "ja4h", "http2", "header-order", "tls"],
     edgeProfile: v5.shieldRequired ? "hk2-request-shield" : "full-edge",
+    rollout: service.rolloutPolicy(),
+    productionStage: "production-operable-shadow-ready",
+    modelStatus: "heuristic-v0",
+    calibrationStatus: "uncalibrated",
     status: v5.testMode ? "test" : "active",
     testMode: v5.testMode,
     banEnabled: v5.banEnabled,
   }));
+
+  app.get("/v5/readyz", async (_request, reply) => {
+    try {
+      return service.ready();
+    } catch (error) {
+      return serviceError(reply, error);
+    }
+  });
 
   app.post(
     "/v5/sessions",
@@ -535,6 +564,40 @@ export function registerV5Routes(
   );
 
   app.post(
+    "/v5/metrics/summary",
+    { preHandler: apiAndShield },
+    async (request, reply) => {
+      const parsed = metricsSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      const until = parsed.data.until ? Date.parse(parsed.data.until) : Date.now();
+      const since = parsed.data.since
+        ? Date.parse(parsed.data.since)
+        : until - 24 * 60 * 60 * 1000;
+      if (
+        !Number.isFinite(since) ||
+        !Number.isFinite(until) ||
+        since >= until ||
+        until - since > 31 * 24 * 60 * 60 * 1000
+      ) {
+        return reply.code(400).send({
+          error: "INVALID_METRICS_WINDOW",
+          maxWindowDays: 31,
+        });
+      }
+      try {
+        return service.metrics({
+          siteKey: parsed.data.siteKey,
+          headers: request.headers,
+          since,
+          until,
+        });
+      } catch (error) {
+        return serviceError(reply, error);
+      }
+    },
+  );
+
+  app.post(
     "/v5/siteverify",
     { preHandler: apiVersionRequired },
     async (request, reply) => {
@@ -610,7 +673,7 @@ export function registerV5Routes(
         "Content-Security-Policy",
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
       );
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>OxygenChallenge v5.1 Test</title><style>body{margin:0;background:#f5f7fb;color:#172033;font:16px system-ui}main{max-width:760px;margin:48px auto;padding:28px;background:#fff;border-top:4px solid #2364e8}button{min-height:44px;padding:0 16px;border:0;background:#2364e8;color:#fff;font:600 14px system-ui;cursor:pointer}pre{white-space:pre-wrap;background:#f0f3f8;padding:16px;overflow:auto}.test{color:#a33;font-size:12px}</style></head><body><main><h1>OxygenChallenge v5.1</h1><p class="test">TEST ONLY · ${escapeHtml(v5.publicOrigin)}</p><p>该页面只验证 v5.1 测试 API、行为采集和挑战链路。</p><button id="start">开始测试</button><pre id="out">等待开始</pre></main><script src="/guard.js" data-auto="0"></script><script>
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>OxygenChallenge v5.2 Test</title><style>body{margin:0;background:#f5f7fb;color:#172033;font:16px system-ui}main{max-width:760px;margin:48px auto;padding:28px;background:#fff;border-top:4px solid #2364e8}button{min-height:44px;padding:0 16px;border:0;background:#2364e8;color:#fff;font:600 14px system-ui;cursor:pointer}pre{white-space:pre-wrap;background:#f0f3f8;padding:16px;overflow:auto}.test{color:#a33;font-size:12px}</style></head><body><main><h1>OxygenChallenge v5.2</h1><p class="test">TEST ONLY · ${escapeHtml(v5.publicOrigin)}</p><p>该页面验证 v5.2 测试 API、持久化挑战和按站点灰度链路。</p><button id="start">开始测试</button><pre id="out">等待开始</pre></main><script src="/guard.js" data-auto="0"></script><script>
 const out=document.getElementById('out');
 document.getElementById('start').addEventListener('click',async()=>{
   try{
@@ -638,7 +701,7 @@ document.getElementById('start').addEventListener('click',async()=>{
         "Content-Security-Policy",
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
       );
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>OxygenChallenge Risk Test</title><style>body{margin:0;background:#101827;color:#f6f7f9;font:16px system-ui}main{max-width:760px;margin:48px auto;padding:28px}h1{font:700 30px Georgia,serif}.muted{color:#9aa6b8}button{min-height:44px;margin:12px 0;padding:0 18px;border:0;background:#5cecff;color:#071116;font:700 14px system-ui;cursor:pointer}pre{white-space:pre-wrap;background:#182235;padding:16px;overflow:auto}</style></head><body><main><h1>安全验证</h1><p class="muted">OxygenChallenge v5.1 gate · ${escapeHtml(v5.publicOrigin)}</p><button id="gate-start" hidden>开始风险测试</button><div id="guard"></div><pre id="out">正在启动风险测试…</pre></main><script src="/guard.js" data-sitekey="${escapeHtml(query.data.siteKey)}" data-action="${escapeHtml(query.data.action)}" data-auto="1"></script><script>window.addEventListener('oxygenguard:ready',()=>{const out=document.getElementById('out');const button=document.getElementById('gate-start');out.textContent='风险采集已启动，请点击开始验证。';button.hidden=false;button.addEventListener('click',async()=>{button.hidden=true;try{const r=await window.OxygenGuard.assess({protectedAction:true});out.textContent=JSON.stringify(r,null,2);if(r.challenge&&r.challenge.embedUrl){const frame=document.createElement('iframe');frame.src=r.challenge.embedUrl;frame.style.width='100%';frame.style.height='560px';frame.style.border='0';frame.allow='camera; microphone';document.getElementById('guard').append(frame)}}catch(error){out.textContent=String(error.stack||error)}})},{once:true});</script></body></html>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>OxygenChallenge Risk Test</title><style>body{margin:0;background:#101827;color:#f6f7f9;font:16px system-ui}main{max-width:760px;margin:48px auto;padding:28px}h1{font:700 30px Georgia,serif}.muted{color:#9aa6b8}button{min-height:44px;margin:12px 0;padding:0 18px;border:0;background:#5cecff;color:#071116;font:700 14px system-ui;cursor:pointer}pre{white-space:pre-wrap;background:#182235;padding:16px;overflow:auto}</style></head><body><main><h1>安全验证</h1><p class="muted">OxygenChallenge v5.2 gate · ${escapeHtml(v5.publicOrigin)}</p><button id="gate-start" hidden>开始风险测试</button><div id="guard"></div><pre id="out">正在启动风险测试…</pre></main><script src="/guard.js" data-sitekey="${escapeHtml(query.data.siteKey)}" data-action="${escapeHtml(query.data.action)}" data-auto="1"></script><script>window.addEventListener('oxygenguard:ready',()=>{const out=document.getElementById('out');const button=document.getElementById('gate-start');out.textContent='风险采集已启动，请点击开始验证。';button.hidden=false;button.addEventListener('click',async()=>{button.hidden=true;try{const r=await window.OxygenGuard.assess({protectedAction:true});out.textContent=JSON.stringify(r,null,2);if(r.challenge&&r.challenge.embedUrl){const frame=document.createElement('iframe');frame.src=r.challenge.embedUrl;frame.style.width='100%';frame.style.height='560px';frame.style.border='0';frame.allow='camera; microphone';document.getElementById('guard').append(frame)}}catch(error){out.textContent=String(error.stack||error)}})},{once:true});</script></body></html>`;
   });
 }
 

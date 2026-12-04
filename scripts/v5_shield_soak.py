@@ -14,7 +14,7 @@ BASE = os.environ.get("OXY_V5_BASE", "https://v5-captcha.oxygenai.top").rstrip(
 )
 DURATION = int(os.environ.get("OXY_V5_SOAK_SECONDS", "600"))
 INTERVAL = float(os.environ.get("OXY_V5_SOAK_INTERVAL_MS", "10000")) / 1000
-OUT = Path("_devdocs/evidence/v5.1")
+OUT = Path("_devdocs/evidence/v5.2")
 OUT.mkdir(parents=True, exist_ok=True)
 
 
@@ -26,7 +26,7 @@ def request(
     timeout: float = 20,
 ) -> tuple[int, float, dict]:
     headers = {
-        "X-Oxygen-Challenge-API-Version": "5.1",
+        "X-Oxygen-Challenge-API-Version": "5.2",
         "User-Agent": os.environ.get(
             "OXY_V5_SOAK_USER_AGENT",
             (
@@ -63,6 +63,7 @@ def main() -> None:
     deadline = started + DURATION
     latencies: list[float] = []
     failures: list[dict] = []
+    retries: list[dict] = []
     rounds = 0
     while time.monotonic() < deadline:
         rounds += 1
@@ -98,36 +99,56 @@ def main() -> None:
             ),
         )
         for path, method, payload, expected in checks:
-            try:
-                status, latency, body = request(path, method=method, payload=payload)
-                latencies.append(latency)
-                if status not in expected:
-                    failures.append(
-                        {
-                            "round": rounds,
-                            "path": path,
-                            "status": status,
-                            "body": body,
-                        }
-                    )
-                if path == "/v5/sessions" and status == 201:
-                    verification = body.get("edgeVerification", {})
-                    if verification.get("status") != "verified":
-                        failures.append(
+            last_error: Exception | None = None
+            status = 0
+            latency = 0.0
+            body: dict = {}
+            for attempt in range(3):
+                try:
+                    status, latency, body = request(path, method=method, payload=payload)
+                    last_error = None
+                    break
+                except Exception as error:
+                    last_error = error
+                    if attempt < 2:
+                        retries.append(
                             {
                                 "round": rounds,
                                 "path": path,
-                                "edgeVerification": verification,
+                                "attempt": attempt + 1,
+                                "error": f"{type(error).__name__}: {error}",
                             }
                         )
-            except Exception as error:
+                        time.sleep(1)
+            if last_error is not None:
                 failures.append(
                     {
                         "round": rounds,
                         "path": path,
-                        "error": f"{type(error).__name__}: {error}",
+                        "error": f"{type(last_error).__name__}: {last_error}",
                     }
                 )
+                continue
+            latencies.append(latency)
+            if status not in expected:
+                failures.append(
+                    {
+                        "round": rounds,
+                        "path": path,
+                        "status": status,
+                        "body": body,
+                    }
+                )
+            if path == "/v5/sessions" and status == 201:
+                verification = body.get("edgeVerification", {})
+                if verification.get("status") != "verified":
+                    failures.append(
+                        {
+                            "round": rounds,
+                            "path": path,
+                            "edgeVerification": verification,
+                        }
+                    )
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(INTERVAL, remaining))
@@ -142,14 +163,15 @@ def main() -> None:
         return round(ordered[index])
 
     summary = {
-        "result": "v5.1 HK2 shield soak passed"
+        "result": "v5.2 HK2 shield soak passed"
         if not failures
-        else "v5.1 HK2 shield soak failed",
+        else "v5.2 HK2 shield soak failed",
         "base": BASE,
         "finishedAt": datetime.now(timezone.utc).isoformat(),
         "durationSeconds": round(elapsed, 2),
         "rounds": rounds,
         "requests": len(latencies),
+        "retries": retries,
         "failures": failures,
         "latencyMs": {
             "p50": percentile(0.5),
@@ -159,7 +181,7 @@ def main() -> None:
             "mean": round(statistics.mean(latencies)) if latencies else 0,
         },
     }
-    output = OUT / "v5.1-hk2-shield-soak.json"
+    output = OUT / "v5.2-hk2-shield-soak.json"
     output.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if failures:

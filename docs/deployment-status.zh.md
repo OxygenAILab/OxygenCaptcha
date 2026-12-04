@@ -1,8 +1,41 @@
 # 部署状态
 
-当前版本：`v26.0.12`
+当前版本：`v26.0.13`
 
-## v5.1 full-protection MVP
+## v5.2 单节点生产化与影子灰度
+
+截至 2026-12-04，v5.2 中央服务、隔离测试服务和 HK2 盾层均已升级；生产 v5 先以
+`shadow` 观察，不会直接进入 `challenge` 或 `enforce`：
+
+| 项目 | 状态 |
+|---|---|
+| 生产中央 | `captcha.oxygenai.top:8791`，`26.0.13-v5.2.0`，`testMode=false`，`banEnabled=false` |
+| 生产 rollout | 全局 `shadow`；现有站点也在 `/v5/meta` 中显示为 `shadow` |
+| 隔离测试 | `/opt/oxygenchallenge-v5-test:8795`，`26.0.13-v5.2.0`，`enforce`，固定三题测试题型 |
+| 公网测试入口 | `https://v5-captcha.oxygenai.top` → Cloudflare → HK2 → 隔离中央 |
+| 生产持久层 | `/opt/oxygenchallenge/data/v5.sqlite`，旧库已增量迁移出 assessment 新列和 challenge/token 新表 |
+| 迁移备份 | `/opt/oxygenchallenge/data/v5.sqlite.backup-v5.2-20261204T053352Z` |
+| HK2 盾层 | `26.0.13-v5.2-shield.1`，`/shield/ready` 返回 200 |
+| 灰度指标 | `POST /v5/metrics/summary` 使用站点 secret；生产响应 `rollout.default=shadow` |
+
+验证证据：
+
+- `npm run typecheck`、4 个测试文件 71/71、`npm run build`、`test:shield:e2e` 通过。
+- OpenAPI v5.2：13 条路径、42 个 schema、0 个悬空 `$ref`。
+- 从 HK 发起的公网盾层验收：11 项通过，包含直连拒绝、非法 JSON、限速、
+  5.1 迁移头和 `openapi.v5.2.json`。
+- Playwright Edge 桌面 `1280x900` 与移动端 `390x844` 三题成功流通过，页面/控制台/失败响应均为 0。
+- 10 分钟公网 soak 从 HK 发起：600 秒、54 轮、162 请求、0 失败、0 retry；
+  p50 282 ms、p95 1143 ms、p99 1419 ms、max 7675 ms。
+- 证据：`_devdocs/evidence/v5.2/v5.2-hk2-shield-acceptance.json`、
+  `_devdocs/evidence/v5.2/v5.2-hk2-shield-soak.json` 与
+  `_devdocs/evidence/v5.2/v5.2-hk2-shield-flow-{1280x900,390x844}.png`。
+
+当前限制没有改变：服务仍是单节点 SQLite；Redis/Valkey + PostgreSQL 横向扩容、
+生产封禁阶梯和 BNS/CACS/CTMS 校准都未完成。生产默认 `shadow` 是有意保守状态，
+不应把现有启发式 v0 结果宣称为正式生产风控放行。
+
+## v5.1 full-protection 历史基线
 
 截至 2026-12-03，v5.1 已通过 HK2 挡刀层上线；旧生产消费者仍需逐站灰度：
 

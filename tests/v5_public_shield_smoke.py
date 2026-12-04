@@ -20,7 +20,7 @@ BASE = os.environ.get("OXY_V5_TEST_BASE", "https://v5-captcha.oxygenai.top").rst
 )
 WIDTH = int(os.environ.get("OXY_V5_VIEWPORT_WIDTH", "1280"))
 HEIGHT = int(os.environ.get("OXY_V5_VIEWPORT_HEIGHT", "900"))
-OUT = Path("_devdocs/evidence/v5.1")
+OUT = Path("_devdocs/evidence/v5.2")
 OUT.mkdir(parents=True, exist_ok=True)
 
 
@@ -129,7 +129,7 @@ def run(browser: Browser) -> None:
         else None,
     )
 
-    screenshot = OUT / f"v5.1-hk2-shield-flow-{WIDTH}x{HEIGHT}.png"
+    screenshot = OUT / f"v5.2-hk2-shield-flow-{WIDTH}x{HEIGHT}.png"
     try:
         goto_with_retry(
             page,
@@ -194,17 +194,20 @@ def run(browser: Browser) -> None:
         submit_and_wait(page, frame)
         progress("rotate-passed")
         frame.locator('body[data-entry-state="success"]').wait_for(timeout=20_000)
+        mark = frame.locator(".oc-entry-mark")
+        expect(mark).to_be_visible(timeout=2_000)
+        assert mark.evaluate("(image) => image.complete && image.naturalWidth > 0")
         page.wait_for_timeout(600)
         page.screenshot(path=str(screenshot), full_page=True)
     except Exception:
         failure_screenshot = (
-            OUT / f"v5.1-hk2-shield-flow-{WIDTH}x{HEIGHT}-failure.png"
+            OUT / f"v5.2-hk2-shield-flow-{WIDTH}x{HEIGHT}-failure.png"
         )
         page.screenshot(path=str(failure_screenshot), full_page=True)
         print(
             json.dumps(
                 {
-                    "result": "v5.1 HK2 public shield flow failed",
+                    "result": "v5.2 HK2 public shield flow failed",
                     "viewport": f"{WIDTH}x{HEIGHT}",
                     "failureScreenshot": str(failure_screenshot),
                     "consoleErrors": console_errors,
@@ -227,7 +230,7 @@ def run(browser: Browser) -> None:
     print(
         json.dumps(
             {
-                "result": "v5.1 HK2 public shield flow passed",
+                "result": "v5.2 HK2 public shield flow passed",
                 "url": page.url,
                 "viewport": f"{WIDTH}x{HEIGHT}",
                 "screenshot": str(screenshot),

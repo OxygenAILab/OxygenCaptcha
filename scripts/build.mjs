@@ -2,6 +2,8 @@ import { build } from "esbuild";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
+await import("./generate-openapi-v5.2.mjs");
+
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(root, "dist");
 const publicDir = resolve(dist, "public");
@@ -69,6 +71,7 @@ await build({
   format: "iife",
   target: ["chrome110", "firefox110", "safari16"],
   outfile: resolve(publicDir, "frame.js"),
+  loader: { ".png": "dataurl" },
   minify: true,
   sourcemap: true,
 });

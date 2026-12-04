@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { ChallengeSessionSnapshot } from "../challenge.js";
 import type { BehaviorWindow } from "../types.js";
 import type { EdgeVerification } from "./edge.js";
 
@@ -22,6 +23,10 @@ export type V5AssessmentRecord = {
   sessionId: string;
   challengeSessionId?: string;
   decision: string;
+  observedDecision: string;
+  effectiveDecision: string;
+  rolloutMode: string;
+  apiVersion: string;
   riskScore: number;
   trustScore: number;
   bns: number;
@@ -77,6 +82,10 @@ type AssessmentRow = {
   session_id: string;
   challenge_session_id: string | null;
   decision: string;
+  observed_decision: string;
+  effective_decision: string;
+  rollout_mode: string;
+  api_version: string;
   risk_score: number;
   trust_score: number;
   bns: number;
@@ -112,6 +121,22 @@ type IncidentRow = {
   created_at: number;
   expires_at: number | null;
   data: string;
+};
+
+export type V5MetricsSummary = {
+  total: number;
+  observedDecisions: Record<string, number>;
+  effectiveDecisions: Record<string, number>;
+  rolloutModes: Record<string, number>;
+  challenges: number;
+  averages: {
+    riskScore: number;
+    trustScore: number;
+    bns: number;
+    cacs: number;
+    ctms: number;
+    confidence: number;
+  };
 };
 
 export class V5Store {
@@ -155,6 +180,10 @@ export class V5Store {
         session_id TEXT NOT NULL,
         challenge_session_id TEXT UNIQUE,
         decision TEXT NOT NULL,
+        observed_decision TEXT NOT NULL,
+        effective_decision TEXT NOT NULL,
+        rollout_mode TEXT NOT NULL,
+        api_version TEXT NOT NULL,
         risk_score REAL NOT NULL,
         trust_score REAL NOT NULL,
         bns REAL NOT NULL,
@@ -221,7 +250,76 @@ export class V5Store {
         status TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS v5_challenge_snapshots (
+        session_id TEXT PRIMARY KEY,
+        snapshot_json TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS v5_challenge_snapshots_expires_idx
+        ON v5_challenge_snapshots(expires_at);
+
+      CREATE TABLE IF NOT EXISTS v5_challenge_index (
+        challenge_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS v5_challenge_index_session_idx
+        ON v5_challenge_index(session_id);
+      CREATE INDEX IF NOT EXISTS v5_challenge_index_expires_idx
+        ON v5_challenge_index(expires_at);
+
+      CREATE TABLE IF NOT EXISTS v5_legacy_token_consumptions (
+        jti TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS v5_legacy_token_consumptions_expires_idx
+        ON v5_legacy_token_consumptions(expires_at);
+      CREATE INDEX IF NOT EXISTS v5_assessments_session_idx
+        ON v5_assessments(session_id);
+      CREATE INDEX IF NOT EXISTS v5_assessments_expires_idx
+        ON v5_assessments(expires_at);
+      CREATE INDEX IF NOT EXISTS v5_incidents_created_idx
+        ON v5_incidents(created_at);
+      CREATE INDEX IF NOT EXISTS v5_appeals_created_idx
+        ON v5_appeals(created_at);
     `);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.ensureColumn(
+        "v5_assessments",
+        "observed_decision",
+        "TEXT NOT NULL DEFAULT 'allow'",
+      );
+      this.ensureColumn(
+        "v5_assessments",
+        "effective_decision",
+        "TEXT NOT NULL DEFAULT 'allow'",
+      );
+      this.ensureColumn(
+        "v5_assessments",
+        "rollout_mode",
+        "TEXT NOT NULL DEFAULT 'enforce'",
+      );
+      this.ensureColumn(
+        "v5_assessments",
+        "api_version",
+        "TEXT NOT NULL DEFAULT '5.1'",
+      );
+      this.db.exec(`
+        UPDATE v5_assessments
+        SET observed_decision = decision,
+            effective_decision = decision
+        WHERE api_version = '5.1'
+          AND observed_decision = 'allow'
+          AND effective_decision = 'allow'
+      `);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close(): void {
@@ -314,15 +412,20 @@ export class V5Store {
     this.statement(
       "createAssessment",
       `INSERT INTO v5_assessments
-       (id, session_id, challenge_session_id, decision, risk_score, trust_score, bns,
-        cacs, ctms, confidence, policy_version, reason_codes, edge_verification,
-        created_at, expires_at, data)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, session_id, challenge_session_id, decision, observed_decision,
+        effective_decision, rollout_mode, api_version, risk_score, trust_score,
+        bns, cacs, ctms, confidence, policy_version, reason_codes,
+        edge_verification, created_at, expires_at, data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       record.id,
       record.sessionId,
       record.challengeSessionId ?? null,
       record.decision,
+      record.observedDecision,
+      record.effectiveDecision,
+      record.rolloutMode,
+      record.apiVersion,
       record.riskScore,
       record.trustScore,
       record.bns,
@@ -360,6 +463,10 @@ export class V5Store {
       Pick<
         V5AssessmentRecord,
         | "decision"
+        | "observedDecision"
+        | "effectiveDecision"
+        | "rolloutMode"
+        | "apiVersion"
         | "riskScore"
         | "trustScore"
         | "bns"
@@ -379,11 +486,17 @@ export class V5Store {
     }
     this.statement(
       "updateAssessment",
-      `UPDATE v5_assessments SET decision = ?, risk_score = ?, trust_score = ?,
-       bns = ?, cacs = ?, ctms = ?, confidence = ?, reason_codes = ?,
-       expires_at = ?, data = ?, challenge_session_id = ? WHERE id = ?`,
+      `UPDATE v5_assessments SET decision = ?, observed_decision = ?,
+       effective_decision = ?, rollout_mode = ?, api_version = ?,
+       risk_score = ?, trust_score = ?, bns = ?, cacs = ?, ctms = ?,
+       confidence = ?, reason_codes = ?, expires_at = ?, data = ?,
+       challenge_session_id = ? WHERE id = ?`,
     ).run(
       patch.decision ?? current.decision,
+      patch.observedDecision ?? current.observedDecision,
+      patch.effectiveDecision ?? current.effectiveDecision,
+      patch.rolloutMode ?? current.rolloutMode,
+      patch.apiVersion ?? current.apiVersion,
       patch.riskScore ?? current.riskScore,
       patch.trustScore ?? current.trustScore,
       patch.bns ?? current.bns,
@@ -483,6 +596,188 @@ export class V5Store {
         `INSERT OR IGNORE INTO v5_edge_nonces (key_id, nonce, expires_at) VALUES (?, ?, ?)`,
       ).run(keyId, nonce, expiresAt).changes > 0
     );
+  }
+
+  consumeLegacyToken(jti: string, expiresAt: number): boolean {
+    this.statement(
+      "cleanupLegacyTokens",
+      `DELETE FROM v5_legacy_token_consumptions WHERE expires_at <= ?`,
+    ).run(Date.now());
+    return (
+      this.statement(
+        "consumeLegacyToken",
+        `INSERT OR IGNORE INTO v5_legacy_token_consumptions (jti, expires_at)
+         VALUES (?, ?)`,
+      ).run(jti, expiresAt).changes > 0
+    );
+  }
+
+  saveChallengeSnapshot(
+    sessionId: string,
+    challengeIds: string[],
+    snapshot: ChallengeSessionSnapshot,
+    expiresAt: number,
+  ): void {
+    const now = Date.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.statement(
+        "saveChallengeSnapshot",
+        `INSERT INTO v5_challenge_snapshots
+         (session_id, snapshot_json, expires_at, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           snapshot_json = excluded.snapshot_json,
+           expires_at = excluded.expires_at,
+           updated_at = excluded.updated_at`,
+      ).run(sessionId, JSON.stringify(snapshot), expiresAt, now);
+      this.statement(
+        "deleteChallengeIndexBySession",
+        `DELETE FROM v5_challenge_index WHERE session_id = ?`,
+      ).run(sessionId);
+      for (const challengeId of [...new Set(challengeIds)]) {
+        this.statement(
+          "saveChallengeIndex",
+          `INSERT INTO v5_challenge_index
+           (challenge_id, session_id, expires_at) VALUES (?, ?, ?)
+           ON CONFLICT(challenge_id) DO UPDATE SET
+             session_id = excluded.session_id,
+             expires_at = excluded.expires_at`,
+        ).run(challengeId, sessionId, expiresAt);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  getChallengeSnapshotByChallengeId(
+    challengeId: string,
+  ): ChallengeSessionSnapshot | undefined {
+    const row = this.statement(
+      "getChallengeSnapshotByChallengeId",
+      `SELECT s.session_id, s.snapshot_json
+       FROM v5_challenge_index i
+       JOIN v5_challenge_snapshots s ON s.session_id = i.session_id
+       WHERE i.challenge_id = ? AND i.expires_at > ?`,
+    ).get(challengeId, Date.now()) as
+      | { session_id: string; snapshot_json: string }
+      | undefined;
+    return row
+      ? (JSON.parse(row.snapshot_json) as ChallengeSessionSnapshot)
+      : undefined;
+  }
+
+  getChallengeSnapshotBySessionId(
+    sessionId: string,
+  ): ChallengeSessionSnapshot | undefined {
+    const row = this.statement(
+      "getChallengeSnapshotBySessionId",
+      `SELECT snapshot_json FROM v5_challenge_snapshots
+       WHERE session_id = ? AND expires_at > ?`,
+    ).get(sessionId, Date.now()) as { snapshot_json: string } | undefined;
+    return row
+      ? (JSON.parse(row.snapshot_json) as ChallengeSessionSnapshot)
+      : undefined;
+  }
+
+  deleteChallengeSnapshot(sessionId: string): void {
+    this.statement(
+      "deleteChallengeSnapshot",
+      `DELETE FROM v5_challenge_snapshots WHERE session_id = ?`,
+    ).run(sessionId);
+    this.statement(
+      "deleteChallengeIndexBySession",
+      `DELETE FROM v5_challenge_index WHERE session_id = ?`,
+    ).run(sessionId);
+  }
+
+  assessmentMetrics(
+    siteKey: string,
+    since: number,
+    until: number,
+  ): V5MetricsSummary {
+    const aggregate = this.statement(
+      "assessmentMetricsAggregate",
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN a.challenge_session_id IS NOT NULL THEN 1 ELSE 0 END)
+                AS challenges,
+              AVG(a.risk_score) AS risk_score,
+              AVG(a.trust_score) AS trust_score,
+              AVG(a.bns) AS bns,
+              AVG(a.cacs) AS cacs,
+              AVG(a.ctms) AS ctms,
+              AVG(a.confidence) AS confidence
+       FROM v5_assessments a
+       JOIN v5_sessions s ON s.id = a.session_id
+       WHERE s.site_key = ? AND a.created_at >= ? AND a.created_at < ?`,
+    ).get(siteKey, since, until) as {
+      total: number;
+      challenges: number | null;
+      risk_score: number | null;
+      trust_score: number | null;
+      bns: number | null;
+      cacs: number | null;
+      ctms: number | null;
+      confidence: number | null;
+    };
+    const rows = this.statement(
+      "assessmentMetricsBreakdown",
+      `SELECT a.observed_decision, a.effective_decision, a.rollout_mode,
+              COUNT(*) AS count
+       FROM v5_assessments a
+       JOIN v5_sessions s ON s.id = a.session_id
+       WHERE s.site_key = ? AND a.created_at >= ? AND a.created_at < ?
+       GROUP BY a.observed_decision, a.effective_decision, a.rollout_mode`,
+    ).all(siteKey, since, until) as Array<{
+      observed_decision: string;
+      effective_decision: string;
+      rollout_mode: string;
+      count: number;
+    }>;
+    const observedDecisions: Record<string, number> = {};
+    const effectiveDecisions: Record<string, number> = {};
+    const rolloutModes: Record<string, number> = {};
+    for (const row of rows) {
+      observedDecisions[row.observed_decision] =
+        (observedDecisions[row.observed_decision] ?? 0) + row.count;
+      effectiveDecisions[row.effective_decision] =
+        (effectiveDecisions[row.effective_decision] ?? 0) + row.count;
+      rolloutModes[row.rollout_mode] =
+        (rolloutModes[row.rollout_mode] ?? 0) + row.count;
+    }
+    return {
+      total: aggregate.total,
+      observedDecisions,
+      effectiveDecisions,
+      rolloutModes,
+      challenges: aggregate.challenges ?? 0,
+      averages: {
+        riskScore: aggregate.risk_score ?? 0,
+        trustScore: aggregate.trust_score ?? 0,
+        bns: aggregate.bns ?? 0,
+        cacs: aggregate.cacs ?? 0,
+        ctms: aggregate.ctms ?? 0,
+        confidence: aggregate.confidence ?? 0,
+      },
+    };
+  }
+
+  ready(): boolean {
+    try {
+      this.db.exec("BEGIN IMMEDIATE");
+      this.db.prepare("SELECT COUNT(*) AS count FROM v5_sessions").get();
+      this.db.exec("ROLLBACK");
+      return true;
+    } catch {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // The original failure is the readiness result.
+      }
+      return false;
+    }
   }
 
   createIncident(record: V5IncidentRecord): void {
@@ -600,10 +895,48 @@ export class V5Store {
   }
 
   cleanup(now = Date.now()): void {
-    this.statement("cleanupSessions", `DELETE FROM v5_sessions WHERE expires_at <= ?`).run(now);
+    this.statement(
+      "cleanupSessions",
+      `DELETE FROM v5_sessions
+       WHERE expires_at <= ?
+         AND NOT EXISTS (
+           SELECT 1 FROM v5_assessments WHERE session_id = v5_sessions.id
+         )`,
+    ).run(now);
     this.statement("cleanupAssessments", `DELETE FROM v5_assessments WHERE expires_at <= ?`).run(now);
+    this.statement(
+      "cleanupTelemetry",
+      `DELETE FROM v5_telemetry WHERE created_at <= ?`,
+    ).run(now - 90_000);
     this.statement("cleanupTokens", `DELETE FROM v5_tokens WHERE expires_at <= ?`).run(now);
     this.statement("cleanupBans", `DELETE FROM v5_bans WHERE expires_at <= ?`).run(now - 180 * 86_400_000);
+    this.statement(
+      "cleanupChallengeSnapshots",
+      `DELETE FROM v5_challenge_snapshots WHERE expires_at <= ?`,
+    ).run(now);
+    this.statement(
+      "cleanupChallengeIndex",
+      `DELETE FROM v5_challenge_index WHERE expires_at <= ?`,
+    ).run(now);
+    this.statement(
+      "cleanupLegacyTokens",
+      `DELETE FROM v5_legacy_token_consumptions WHERE expires_at <= ?`,
+    ).run(now);
+  }
+
+  private ensureColumn(
+    table: string,
+    column: string,
+    definition: string,
+  ): boolean {
+    const columns = this.db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all() as Array<{ name: string }>;
+    if (columns.some((entry) => entry.name === column)) {
+      return false;
+    }
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    return true;
   }
 
   private statement(name: string, sql: string): StatementSync {
@@ -639,6 +972,10 @@ export class V5Store {
         ? { challengeSessionId: row.challenge_session_id }
         : {}),
       decision: row.decision,
+      observedDecision: row.observed_decision,
+      effectiveDecision: row.effective_decision,
+      rolloutMode: row.rollout_mode,
+      apiVersion: row.api_version,
       riskScore: row.risk_score,
       trustScore: row.trust_score,
       bns: row.bns,

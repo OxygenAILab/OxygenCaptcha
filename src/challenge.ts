@@ -147,6 +147,11 @@ export type SwapResult =
   | { kind: "swapped"; state: ChallengeState; sessionId?: string }
   | { kind: "failed"; failure: ChallengeFailure };
 
+export type ChallengeSessionSnapshot = {
+  session: ChallengeSessionState;
+  challenges: ChallengeState[];
+};
+
 function sixDigitCode(): string {
   return randomInt(0, 1_000_000).toString().padStart(6, "0");
 }
@@ -502,6 +507,43 @@ export class ChallengeStore {
       return undefined;
     }
     return session;
+  }
+
+  snapshotSession(id: string): ChallengeSessionSnapshot | undefined {
+    const session = this.getSession(id);
+    if (!session) {
+      return undefined;
+    }
+    const snapshot: ChallengeSessionSnapshot = {
+      session,
+      challenges: session.challengeIds
+        .map((challengeId) => this.challenges.get(challengeId))
+        .filter((state): state is ChallengeState => Boolean(state)),
+    };
+    return JSON.parse(JSON.stringify(snapshot)) as ChallengeSessionSnapshot;
+  }
+
+  restoreSession(snapshot: ChallengeSessionSnapshot): boolean {
+    if (
+      snapshot.session.completed ||
+      snapshot.session.expiresAt <= Date.now()
+    ) {
+      return false;
+    }
+    if (!this.sessions.has(snapshot.session.id)) {
+      this.sessions.set(snapshot.session.id, snapshot.session);
+    }
+    for (const state of snapshot.challenges) {
+      if (
+        state.sessionId === snapshot.session.id &&
+        !state.used &&
+        state.expiresAt > Date.now() &&
+        !this.challenges.has(state.id)
+      ) {
+        this.challenges.set(state.id, state);
+      }
+    }
+    return Boolean(this.currentState(snapshot.session.id));
   }
 
   currentState(sessionId: string): ChallengeState | undefined {

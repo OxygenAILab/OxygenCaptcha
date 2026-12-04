@@ -50,6 +50,10 @@ export type TokenVerification =
         | "SITE_MISMATCH";
     };
 
+export type TokenVerifyOptions = {
+  requireIssued?: boolean;
+};
+
 function base64url(value: string | Buffer): string {
   return Buffer.from(value).toString("base64url");
 }
@@ -102,7 +106,11 @@ export class TokenService {
     return `${unsigned}.${signature}`;
   }
 
-  verify(token: string, expected?: { siteKey?: string; action?: string }): TokenVerification {
+  verify(
+    token: string,
+    expected?: { siteKey?: string; action?: string },
+    options: TokenVerifyOptions = {},
+  ): TokenVerification {
     const parts = token.split(".");
     if (parts.length !== 3) {
       return { ok: false, code: "INVALID_TOKEN" };
@@ -141,7 +149,7 @@ export class TokenService {
     if (expected?.action && payload.action !== expected.action) {
       return { ok: false, code: "ACTION_MISMATCH" };
     }
-    if (!this.consumed.has(payload.jti)) {
+    if (options.requireIssued !== false && !this.consumed.has(payload.jti)) {
       return { ok: false, code: "TOKEN_REPLAYED" };
     }
 
