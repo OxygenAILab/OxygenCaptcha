@@ -2,9 +2,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
-import type { PlatformStore } from "./platform-store.js";
+import type { PlatformApp, PlatformStore } from "./platform-store.js";
 import { clientIp } from "./risk.js";
 import type { AppConfig } from "./types.js";
+import type { V5Service } from "./v5/service.js";
 
 type OidcDiscovery = {
   authorization_endpoint: string;
@@ -55,6 +56,17 @@ const bypassDeleteSchema = z
   .refine((value) => isIP(value.ip) > 0, {
     message: "IP address is invalid",
   });
+
+const platformRolloutSchema = z.object({
+  mode: z.enum(["off", "shadow", "challenge", "enforce"]),
+  ttlSeconds: z.number().int().min(60).max(86_400),
+  reason: z.string().trim().min(8).max(500),
+  confirm: z.boolean().optional().default(false),
+});
+
+const platformRolloutResetSchema = z.object({
+  reason: z.string().trim().min(8).max(500),
+});
 
 function parseCookies(header: string | undefined): Record<string, string> {
   const result: Record<string, string> = {};
@@ -153,7 +165,7 @@ function platformHtml(config: AppConfig): string {
     .field { display:grid; gap:6px; }
     .field.full { grid-column:1/-1; }
     label { color:#35445c; font-size:12px; font-weight:700; }
-    input,textarea { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); font-size:16px; }
+    input,textarea,select { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); font-size:16px; }
     textarea { min-height:88px; resize:vertical; }
     .notice { padding:12px 14px; margin-top:16px; border-radius:6px; background:#eaf1ff; color:#174ea6; }
     .secret { margin-top:16px; padding:16px; border:1px solid #9fc7ad; border-radius:6px; background:#edf8f1; }
@@ -204,6 +216,18 @@ function platformHtml(config: AppConfig): string {
     .bypass-rule { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 10px; border:1px solid #e1e7ef; background:#f8fafc; color:#56647a; font-size:12px; }
     .bypass-rule code { padding:0; border:0; background:transparent; color:#263246; font-size:12px; }
     .bypass-rule button { min-height:30px; padding:0 8px; border:1px solid #efc1bc; border-radius:4px; background:#fff; color:#b42318; font-size:11px; }
+    .rollout-panel { width:100%; margin-top:16px; padding-top:14px; border-top:1px solid #e4e9f0; }
+    .rollout-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:10px; }
+    .rollout-head strong { color:#263246; font-size:13px; }
+    .rollout-head span { color:#7a8699; font-size:11px; }
+    .rollout-form { display:grid; grid-template-columns:120px 120px minmax(180px,1fr) auto auto; gap:8px; align-items:center; }
+    .rollout-form input,.rollout-form select { min-height:38px; font-size:13px; }
+    .rollout-form .button { min-height:38px; padding:0 12px; font-size:12px; white-space:nowrap; }
+    .rollout-confirm { display:flex; align-items:center; gap:6px; white-space:nowrap; font-size:11px; font-weight:600; }
+    .rollout-confirm input { width:16px; min-height:16px; }
+    .rollout-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:9px; }
+    .rollout-actions .button { min-height:34px; padding:0 10px; font-size:11px; }
+    .rollout-actions span { color:#7a8699; font-size:11px; text-align:right; }
     .app-actions { display:flex; align-items:flex-start; gap:8px; }
     .side-panel { border-top:3px solid #182130; background:#fff; padding:20px; }
     .side-panel h3 { margin:0 0 12px; font:700 19px/1.3 Georgia,"Songti SC",serif; }
@@ -223,7 +247,7 @@ function platformHtml(config: AppConfig): string {
     .secret code { white-space:normal; word-break:break-all; }
     .account-name { color:#35445c; font-size:12px; }
     .notice { border-radius:0; }
-    @media (max-width:900px){ .workspace-grid,.login-view{grid-template-columns:1fr}.workspace-side{position:static}.platform-intro{grid-template-columns:1fr}.platform-state{padding-left:0;border-left:0}.metrics{grid-template-columns:1fr}.metric{border-right:0;border-bottom:1px solid #e4e9f0}.metric:last-child{border-bottom:0}.bypass-form{grid-template-columns:1fr}.bypass-head{display:grid} }
+    @media (max-width:900px){ .workspace-grid,.login-view{grid-template-columns:1fr}.workspace-side{position:static}.platform-intro{grid-template-columns:1fr}.platform-state{padding-left:0;border-left:0}.metrics{grid-template-columns:1fr}.metric{border-right:0;border-bottom:1px solid #e4e9f0}.metric:last-child{border-bottom:0}.bypass-form,.rollout-form{grid-template-columns:1fr}.bypass-head,.rollout-head{display:grid}.rollout-actions{align-items:flex-start;flex-direction:column}.rollout-actions span{text-align:left} }
   </style>
 </head>
 <body data-platform-enabled="${enabled ? "1" : "0"}" data-login-url="/auth/login">
@@ -255,7 +279,7 @@ function platformHtml(config: AppConfig): string {
       <div class="loading">正在读取登录状态…</div>
     </section>
   </main>
-  <script defer src="/platform.js?v=26.0.9"></script>
+  <script defer src="/platform.js?v=26.0.15"></script>
 </body>
 </html>`;
 }
@@ -264,6 +288,7 @@ export async function registerPlatform(
   app: FastifyInstance,
   config: AppConfig,
   store: PlatformStore,
+  v5Service?: V5Service,
 ): Promise<void> {
   const sessions = new Map<string, PlatformSession>();
   const pending = new Map<string, { verifier: string; returnTo: string; expiresAt: number }>();
@@ -312,6 +337,19 @@ export async function registerPlatform(
     }
     return true;
   };
+
+  const ownedApp = (
+    session: PlatformSession,
+    id: string,
+  ): PlatformApp | undefined =>
+    store
+      .list(session.user.sub)
+      .find((candidate) => candidate.id === id && candidate.active);
+
+  const rolloutHeaders = (secret: string, session: PlatformSession) => ({
+    "x-oc-site-secret": secret,
+    "x-oc-operator": session.user.email ?? session.user.name,
+  });
 
   const discovery = async (): Promise<OidcDiscovery> => {
     if (discoveryCache) {
@@ -466,6 +504,91 @@ export async function registerPlatform(
       return;
     }
     return { apps: store.list(session.user.sub) };
+  });
+
+  app.get("/api/platform/apps/:id/rollout", async (request, reply) => {
+    const session = requireSession(request, reply);
+    if (!session) return;
+    if (!v5Service) {
+      return reply.code(503).send({ error: "V5_NOT_ENABLED" });
+    }
+    const { id } = request.params as { id: string };
+    const app = ownedApp(session, id);
+    const secret = store.secretFor(session.user.sub, id);
+    if (!app || !secret) {
+      return reply.code(404).send({ error: "APP_NOT_FOUND" });
+    }
+    try {
+      return v5Service.rolloutStatus({
+        siteKey: app.siteKey,
+        headers: rolloutHeaders(secret, session),
+      });
+    } catch (error) {
+      const candidate = error as { statusCode?: number; code?: string };
+      return reply.code(candidate.statusCode ?? 500).send({
+        error: candidate.code ?? "ROLLOUT_ERROR",
+      });
+    }
+  });
+
+  app.put("/api/platform/apps/:id/rollout", async (request, reply) => {
+    const session = requireSession(request, reply);
+    if (!session || !requireCsrf(request, reply, session)) return;
+    if (!v5Service) {
+      return reply.code(503).send({ error: "V5_NOT_ENABLED" });
+    }
+    const parsed = platformRolloutSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "INVALID_ROLLOUT", issues: parsed.error.issues });
+    }
+    const { id } = request.params as { id: string };
+    const app = ownedApp(session, id);
+    const secret = store.secretFor(session.user.sub, id);
+    if (!app || !secret) {
+      return reply.code(404).send({ error: "APP_NOT_FOUND" });
+    }
+    try {
+      return v5Service.updateRollout({
+        siteKey: app.siteKey,
+        headers: rolloutHeaders(secret, session),
+        ...parsed.data,
+      });
+    } catch (error) {
+      const candidate = error as { statusCode?: number; code?: string };
+      return reply.code(candidate.statusCode ?? 500).send({
+        error: candidate.code ?? "ROLLOUT_ERROR",
+      });
+    }
+  });
+
+  app.delete("/api/platform/apps/:id/rollout", async (request, reply) => {
+    const session = requireSession(request, reply);
+    if (!session || !requireCsrf(request, reply, session)) return;
+    if (!v5Service) {
+      return reply.code(503).send({ error: "V5_NOT_ENABLED" });
+    }
+    const parsed = platformRolloutResetSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "INVALID_ROLLOUT_RESET", issues: parsed.error.issues });
+    }
+    const { id } = request.params as { id: string };
+    const app = ownedApp(session, id);
+    const secret = store.secretFor(session.user.sub, id);
+    if (!app || !secret) {
+      return reply.code(404).send({ error: "APP_NOT_FOUND" });
+    }
+    try {
+      return v5Service.clearRollout({
+        siteKey: app.siteKey,
+        headers: rolloutHeaders(secret, session),
+        reason: parsed.data.reason,
+      });
+    } catch (error) {
+      const candidate = error as { statusCode?: number; code?: string };
+      return reply.code(candidate.statusCode ?? 500).send({
+        error: candidate.code ?? "ROLLOUT_ERROR",
+      });
+    }
   });
 
   app.get("/api/platform/ip", async (request, reply) => {

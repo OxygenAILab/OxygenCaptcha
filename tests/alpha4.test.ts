@@ -24,6 +24,7 @@ import type {
   ChallengeState,
   ChallengeType,
   SiteConfig,
+  V5Config,
 } from "../src/types.js";
 
 const temporaryDirectories: string[] = [];
@@ -457,7 +458,7 @@ describe("alpha.8 Turnstile, platform persistence, docs, IP bypass, and legal pa
       expect(meta.headers["x-oxygen-challenge-api-version"]).toBe("1");
       expect(meta.json()).toMatchObject({
         apiVersion: "1",
-        version: "v26.0.14",
+        version: "v26.0.15",
         endpoints: { riskAssess: "/v4/risk/assess" },
       });
 
@@ -925,11 +926,36 @@ describe("alpha.8 Turnstile, platform persistence, docs, IP bypass, and legal pa
   });
 
   it("guards the open platform with OIDC session and CSRF checks", async () => {
+    const v5: V5Config = {
+      databaseFile: temporaryFile("v5.sqlite"),
+      publicOrigin: "https://challenge.test",
+      policyVersion: "v5.3-test",
+      sessionTtlSeconds: 300,
+      auditRetentionDays: 30,
+      clearanceTtlSeconds: 120,
+      clearanceSecret: randomBytes(32),
+      edgeMaxSkewSeconds: 30,
+      edgeKeys: {},
+      edgeRequired: false,
+      shieldRequired: false,
+      banEnabled: false,
+      banLadderSeconds: [60],
+      testMode: false,
+      observeThreshold: 20,
+      challengeThreshold: 40,
+      allowTrustThreshold: 55,
+      banTrustThreshold: 25,
+      minChallengeSteps: 3,
+      maxChallengeSteps: 8,
+      rolloutDefault: "shadow",
+      rolloutBySite: {},
+    };
     const config = makeConfig({
       oxygenAccountIssuer: "https://account.test",
       oxygenAccountClientId: "client-id",
       oxygenAccountClientSecret: "client-secret",
       platformDataKey: randomBytes(32),
+      v5,
     });
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
@@ -1037,6 +1063,52 @@ describe("alpha.8 Turnstile, platform persistence, docs, IP bypass, and legal pa
       expect(created.json<{ secret: string }>().secret).toMatch(/^oc_sec_/);
 
       const appId = created.json<{ id: string }>().id;
+      const rollout = await built.app.inject({
+        method: "GET",
+        url: `/api/platform/apps/${appId}/rollout`,
+        headers: { cookie: cookie ?? "" },
+      });
+      expect(rollout.statusCode).toBe(200);
+      expect(rollout.json()).toMatchObject({
+        apiVersion: "5.3",
+        mode: "shadow",
+        source: "environment",
+      });
+
+      const rolloutUpdate = await built.app.inject({
+        method: "PUT",
+        url: `/api/platform/apps/${appId}/rollout`,
+        headers: {
+          cookie: cookie ?? "",
+          "x-csrf-token": sessionBody.csrf,
+        },
+        payload: {
+          mode: "challenge",
+          ttlSeconds: 600,
+          reason: "platform rollout test",
+        },
+      });
+      expect(rolloutUpdate.statusCode).toBe(200);
+      expect(rolloutUpdate.json()).toMatchObject({
+        mode: "challenge",
+        source: "override",
+      });
+
+      const rolloutReset = await built.app.inject({
+        method: "DELETE",
+        url: `/api/platform/apps/${appId}/rollout`,
+        headers: {
+          cookie: cookie ?? "",
+          "x-csrf-token": sessionBody.csrf,
+        },
+        payload: { reason: "platform rollout reset" },
+      });
+      expect(rolloutReset.statusCode).toBe(200);
+      expect(rolloutReset.json()).toMatchObject({
+        mode: "shadow",
+        source: "environment",
+      });
+
       const bypass = await built.app.inject({
         method: "POST",
         url: `/api/platform/apps/${appId}/bypass`,

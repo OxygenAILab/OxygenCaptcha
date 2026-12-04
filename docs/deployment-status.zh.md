@@ -1,6 +1,6 @@
 # 部署状态
 
-当前版本：`v26.0.14`
+当前版本：`v26.0.15`
 
 ## v5.3 在线灰度控制
 
@@ -8,12 +8,13 @@
 
 | 项目 | 状态 |
 |---|---|
-| 生产中央 | `captcha.oxygenai.top:8791`，`26.0.14-v5.3.0` |
-| 隔离测试 | `/opt/oxygenchallenge-v5-test:8795`，`26.0.14-v5.3.0`，`enforce` |
-| HK2 盾层 | `26.0.14-v5.3-shield.1`，`/shield/ready` 返回 200 |
+| 生产中央 | `captcha.oxygenai.top:8791`，`26.0.15-v5.3.0` |
+| 隔离测试 | `/opt/oxygenchallenge-v5-test:8795`，`26.0.15-v5.3.0`，`enforce` |
+| HK2 盾层 | `26.0.15-v5.3-shield.1`，`/shield/ready` 返回 200 |
 | 在线 rollout API | `GET/PUT/DELETE /v5/rollout/:siteKey`，使用 `X-OC-Site-Secret` |
 | Rollout 持久化 | `v5_rollout_overrides` + `v5_rollout_events`，override 最长 24 小时；`enforce` 最长 1 小时且要求确认 |
 | Rollout smoke | `enforce -> shadow override -> environment` 已通过，审计事件已写入 SQLite |
+| 开放平台 UI | 应用卡片内的 rollout 面板使用 OIDC session + CSRF，site secret 只在服务端解密 |
 | 迁移备份 | `/opt/oxygenchallenge/data/v5.sqlite.backup-v5.3-20261204T083122Z` 与隔离环境同时间备份 |
 
 验证证据：

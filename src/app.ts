@@ -98,8 +98,8 @@ const SUPPORTED_API_VERSIONS = [
   API_V2_VERSION,
   API_NEXT_VERSION,
 ] as const;
-const APP_VERSION = "v26.0.14";
-const ASSET_VERSION = "26.0.14";
+const APP_VERSION = "v26.0.15";
+const ASSET_VERSION = "26.0.15";
 
 type ApiVersion = (typeof SUPPORTED_API_VERSIONS)[number];
 
@@ -2407,7 +2407,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   app.post("/v2/siteverify", siteverifyHandler);
   app.post("/v4/siteverify", siteverifyHandler);
 
-  await registerPlatform(app, config, platformStore);
+  await registerPlatform(app, config, platformStore, v5Service);
 
   if (v5Service && v5Store) {
     registerV5Routes(app, config, v5Service, v5Store);

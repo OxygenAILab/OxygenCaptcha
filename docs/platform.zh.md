@@ -87,6 +87,15 @@ https://captcha.oxygenai.top/auth/callback
 
 该机制仅用于开发与测试，不是生产白名单。规则过期后自动失效，也可以在开放平台手动删除。
 
+## 在线风险灰度
+
+每个应用卡片现在包含 rollout 面板。登录后的应用 owner 可以读取当前
+`off/shadow/challenge/enforce` 模式、设置 60 秒到 24 小时的 TTL 覆盖，并恢复
+环境默认。`enforce` 和 `off` 需要在面板中显式确认，`enforce` 最长 1 小时。
+所有操作通过开放平台的 OIDC session 与 CSRF 校验，site secret 只在服务端解密使用，
+不会返回浏览器。对应的公开服务器接口仍是 v5.3 的
+`/v5/rollout/:siteKey`，详细语义见 [v5.3 文档](v5.3-rollout-control.zh.md)。
+
 ## 服务端环境变量
 
 ```text

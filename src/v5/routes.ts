@@ -391,7 +391,7 @@ export function registerV5Routes(
 
   app.get("/v5/meta", async () => ({
     name: "OxygenChallenge",
-    version: "26.0.14-v5.3.0",
+    version: "26.0.15-v5.3.0",
     apiVersion: V5_REQUIRED_VERSION,
     apiMajor: 5,
     apiMinor: 3,

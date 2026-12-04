@@ -29,6 +29,26 @@ type PlatformApp = {
   secret?: string;
 };
 
+type RolloutStatus = {
+  apiVersion: string;
+  siteKey: string;
+  mode: "off" | "shadow" | "challenge" | "enforce";
+  source: "environment" | "override";
+  environmentMode: "off" | "shadow" | "challenge" | "enforce";
+  override: {
+    mode: string;
+    updatedBy: string;
+    reason: string;
+    expiresAt: number;
+  } | null;
+  latestChange: {
+    mode: string;
+    actor: string;
+    reason: string;
+    createdAt: number;
+  } | null;
+};
+
 type SessionResponse =
   | { authenticated: false }
   | {
@@ -151,6 +171,28 @@ function appMarkup(app: PlatformApp): string {
             `<div class="bypass-rule"><span>${t("当前没有生效中的开发 IP 规则。", "No active development IP rules.")}</span></div>`
           }</div>
         </section>
+        <section class="rollout-panel" data-rollout-panel data-id="${escapeHtml(app.id)}">
+          <div class="rollout-head">
+            <strong>${t("风险灰度", "Risk rollout")}</strong>
+            <span data-rollout-status>${t("正在读取…", "Loading…")}</span>
+          </div>
+          <form class="rollout-form" data-rollout-form data-id="${escapeHtml(app.id)}">
+            <select name="mode" aria-label="${t("灰度模式", "Rollout mode")}">
+              <option value="shadow">shadow</option>
+              <option value="challenge">challenge</option>
+              <option value="enforce">enforce</option>
+              <option value="off">off</option>
+            </select>
+            <input name="ttlSeconds" type="number" min="60" max="86400" step="1" value="600" aria-label="${t("有效秒数", "TTL seconds")}">
+            <input name="reason" minlength="8" maxlength="500" required placeholder="${t("变更理由", "Change reason")}">
+            <label class="rollout-confirm"><input name="confirm" type="checkbox"> ${t("确认高风险模式", "Confirm high-risk mode")}</label>
+            <button class="button secondary" type="submit">${t("应用", "Apply")}</button>
+          </form>
+          <div class="rollout-actions">
+            <button class="button secondary" type="button" data-rollout-reset data-id="${escapeHtml(app.id)}">${t("恢复环境默认", "Restore environment")}</button>
+            <span data-rollout-meta></span>
+          </div>
+        </section>
       </div>
       <div class="app-actions">
         <button class="button secondary" data-copy-site="${escapeHtml(app.siteKey)}" type="button">${t("复制 site key", "Copy site key")}</button>
@@ -158,6 +200,129 @@ function appMarkup(app: PlatformApp): string {
         <button class="button danger" data-action="archive" data-id="${escapeHtml(app.id)}" type="button">${t("停用", "Disable")}</button>
       </div>
     </article>`;
+}
+
+function formatTimestamp(value: number | undefined): string {
+  if (!value) {
+    return "";
+  }
+  return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en-US", {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
+
+function updateRolloutPanel(
+  panel: HTMLElement,
+  status: RolloutStatus,
+): void {
+  const statusLabel = panel.querySelector<HTMLElement>("[data-rollout-status]");
+  const meta = panel.querySelector<HTMLElement>("[data-rollout-meta]");
+  const form = panel.querySelector<HTMLFormElement>("[data-rollout-form]");
+  if (statusLabel) {
+    statusLabel.textContent = `${status.mode} · ${status.source}`;
+  }
+  if (form) {
+    const mode = form.elements.namedItem("mode") as HTMLSelectElement | null;
+    if (mode) {
+      mode.value = status.mode;
+    }
+  }
+  if (meta) {
+    const detail = status.override
+      ? `${t("覆盖至", "Override until")} ${formatTimestamp(status.override.expiresAt)} · ${status.override.updatedBy}`
+      : `${t("环境默认", "Environment")} ${status.environmentMode}`;
+    meta.textContent = detail;
+  }
+}
+
+async function loadRolloutPanel(panel: HTMLElement): Promise<void> {
+  const id = panel.dataset.id;
+  if (!id) {
+    return;
+  }
+  try {
+    const response = await fetch(`/api/platform/apps/${encodeURIComponent(id)}/rollout`);
+    if (!response.ok) {
+      throw new Error(String(response.status));
+    }
+    updateRolloutPanel(panel, (await response.json()) as RolloutStatus);
+  } catch {
+    const status = panel.querySelector<HTMLElement>("[data-rollout-status]");
+    if (status) {
+      status.textContent = t("读取失败", "Unavailable");
+    }
+  }
+}
+
+function bindRolloutPanel(panel: HTMLElement): void {
+  const form = panel.querySelector<HTMLFormElement>("[data-rollout-form]");
+  const id = panel.dataset.id;
+  if (!form || !id) {
+    return;
+  }
+  const mode = form.elements.namedItem("mode") as HTMLSelectElement | null;
+  const confirm = form.elements.namedItem("confirm") as HTMLInputElement | null;
+  const syncConfirm = () => {
+    if (!confirm || !mode) {
+      return;
+    }
+    confirm.required = mode.value === "enforce" || mode.value === "off";
+  };
+  mode?.addEventListener("change", syncConfirm);
+  syncConfirm();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const statusLabel = panel.querySelector<HTMLElement>("[data-rollout-status]");
+    try {
+      const response = await fetch(`/api/platform/apps/${encodeURIComponent(id)}/rollout`, {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          "x-csrf-token": csrf,
+        },
+        body: JSON.stringify({
+          mode: String(data.get("mode") ?? "shadow"),
+          ttlSeconds: Number(data.get("ttlSeconds") ?? 600),
+          reason: String(data.get("reason") ?? ""),
+          confirm: data.get("confirm") === "on",
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(String(response.status));
+      }
+      updateRolloutPanel(panel, (await response.json()) as RolloutStatus);
+    } catch {
+      if (statusLabel) {
+        statusLabel.textContent = t("更新失败", "Update failed");
+      }
+    }
+  });
+  panel.querySelector<HTMLButtonElement>("[data-rollout-reset]")?.addEventListener("click", async () => {
+    try {
+      const response = await fetch(`/api/platform/apps/${encodeURIComponent(id)}/rollout`, {
+        method: "DELETE",
+        headers: {
+          "content-type": "application/json",
+          "x-csrf-token": csrf,
+        },
+        body: JSON.stringify({
+          reason: "Open Platform: restore environment default",
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(String(response.status));
+      }
+      updateRolloutPanel(panel, (await response.json()) as RolloutStatus);
+    } catch {
+      const statusLabel = panel.querySelector<HTMLElement>("[data-rollout-status]");
+      if (statusLabel) {
+        statusLabel.textContent = t("恢复失败", "Restore failed");
+      }
+    }
+  });
+  void loadRolloutPanel(panel);
 }
 
 async function loadApps(): Promise<void> {
@@ -242,6 +407,10 @@ async function loadApps(): Promise<void> {
         </section>
       </aside>
     </div>`;
+
+  root.querySelectorAll<HTMLElement>("[data-rollout-panel]").forEach(
+    bindRolloutPanel,
+  );
 
   const decorate = (
     selector: string,

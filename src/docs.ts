@@ -329,6 +329,15 @@ function pagePlatform(origin: string): string {
         <div><code>POST /api/platform/apps/:id/rotate</code><span><span class="zh">轮换 secret，旧值立即失效。</span><span class="en">Rotate the secret; the old value expires immediately.</span></span></div>
         <div><code>POST /api/platform/apps/:id/bypass</code><span><span class="zh">新增开发 IP 免验证规则。</span><span class="en">Add a development IP bypass rule.</span></span></div>
         <div><code>DELETE /api/platform/apps/:id/bypass</code><span><span class="zh">删除指定 IP 规则。</span><span class="en">Remove a specific IP rule.</span></span></div>
+        <div><code>GET /api/platform/apps/:id/rollout</code><span><span class="zh">读取应用的当前风险灰度。</span><span class="en">Read the application's current risk rollout.</span></span></div>
+        <div><code>PUT /api/platform/apps/:id/rollout</code><span><span class="zh">设置带 TTL 的灰度覆盖。</span><span class="en">Set a TTL-bound rollout override.</span></span></div>
+        <div><code>DELETE /api/platform/apps/:id/rollout</code><span><span class="zh">恢复环境默认灰度。</span><span class="en">Restore the environment rollout default.</span></span></div>
+      </div>
+    </section>
+    <section class="doc-section">
+      <div class="doc-section-head">
+        <h2><span class="zh">风险灰度</span><span class="en">Risk rollout</span></h2>
+        <p><span class="zh">每个应用卡片包含 <code>shadow/challenge/enforce/off</code> 控制。覆盖最长 24 小时，<code>enforce</code> 最长 1 小时且需要确认；site secret 只在服务端解密使用。</span><span class="en">Each application card exposes <code>shadow/challenge/enforce/off</code>. Overrides last up to 24 hours; <code>enforce</code> is capped at one hour and requires confirmation. The site secret is decrypted only on the server.</span></p>
       </div>
     </section>
     <section class="doc-section">

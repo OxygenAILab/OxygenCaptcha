@@ -99,7 +99,7 @@ function loadConfig(env: NodeJS.ProcessEnv = process.env): ShieldConfig {
     nodeId: required(env, "OXY_SHIELD_NODE_ID"),
     region: env.OXY_SHIELD_REGION?.trim() || "HK",
     keyId: required(env, "OXY_SHIELD_KEY_ID"),
-    version: env.OXY_SHIELD_VERSION?.trim() || "26.0.14-v5.3-shield.1",
+    version: env.OXY_SHIELD_VERSION?.trim() || "26.0.15-v5.3-shield.1",
     privateKeyPem: readFileSync(resolve(privateKeyFile), "utf8"),
     ingressToken: required(env, "OXY_SHIELD_INGRESS_TOKEN"),
     allowedHosts,

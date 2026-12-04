@@ -107,6 +107,14 @@ export class PlatformStore {
       .map((app) => this.publicApp(app));
   }
 
+  secretFor(ownerSub: string, id: string): string | undefined {
+    const app = this.document.apps.find(
+      (candidate) =>
+        candidate.id === id && candidate.ownerSub === ownerSub && candidate.active,
+    );
+    return app ? this.decrypt(app.encryptedSecret) : undefined;
+  }
+
   async create(
     owner: { sub: string; name: string },
     input: { name: string; origins: string[]; actions: string[] },
