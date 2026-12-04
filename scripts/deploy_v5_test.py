@@ -80,6 +80,51 @@ def load_or_create_secrets() -> dict[str, str]:
     return state
 
 
+def merge_existing_sites(
+    sftp: paramiko.SFTPClient,
+    sites: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    try:
+        with sftp.file(f"{REMOTE_ROOT}/.env", "r") as remote_env:
+            current_env = remote_env.read().decode("utf-8")
+    except IOError:
+        return sites
+
+    raw_sites = next(
+        (
+            line.split("=", 1)[1]
+            for line in current_env.splitlines()
+            if line.startswith("OXY_SITES_JSON=")
+        ),
+        None,
+    )
+    if raw_sites is None:
+        return sites
+    try:
+        existing = json.loads(raw_sites)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("existing OXY_SITES_JSON is not valid JSON") from error
+    if not isinstance(existing, list):
+        raise RuntimeError("existing OXY_SITES_JSON must be an array")
+
+    merged = list(sites)
+    seen = {
+        site["key"]
+        for site in merged
+        if isinstance(site.get("key"), str) and site["key"]
+    }
+    for site in existing:
+        if not isinstance(site, dict):
+            raise RuntimeError("existing OXY_SITES_JSON contains a non-object entry")
+        key = site.get("key")
+        if not isinstance(key, str) or not key:
+            raise RuntimeError("existing OXY_SITES_JSON contains a site without a key")
+        if key not in seen:
+            merged.append(site)
+            seen.add(key)
+    return merged
+
+
 def archive_project() -> io.BytesIO:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as output:
@@ -161,6 +206,14 @@ def main() -> None:
     try:
         sftp = client.open_sftp()
         try:
+            sites = merge_existing_sites(sftp, sites)
+            for index, line in enumerate(env_lines):
+                if line.startswith("OXY_SITES_JSON="):
+                    env_lines[index] = (
+                        f"OXY_SITES_JSON={json.dumps(sites, separators=(',', ':'))}"
+                    )
+                    break
+            env_data = "\n".join(env_lines) + "\n"
             sftp.putfo(archive_project(), REMOTE_ARCHIVE)
             with sftp.file("/tmp/oxygenchallenge-v5-test.env", "w") as remote_env:
                 remote_env.write(env_data)
